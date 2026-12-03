@@ -1,0 +1,29 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# Runs as dev for the life of the container (started by the entrypoint):
+#   - devdeck-install in the background (installs whatever is missing)
+#   - the shared basic-memory MCP server, once it is installed
+#   - the devdeck web app, restarted if it ever stops (the AI sessions live in tmux and survive that)
+export PATH="/opt/devdeck/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.local/share/mise/shims:$PATH"
+cd ~
+LOG=~/.local/share/devdeck/install.log
+mkdir -p "$(dirname "$LOG")"
+
+devdeck-install 2>&1 | tee "$LOG" | sed -u 's/^/[install] /' &
+
+(
+  until command -v basic-memory >/dev/null && jq -e '.projects.knowledge' ~/.basic-memory/config.json >/dev/null 2>&1; do
+    sleep 10
+  done
+  while true; do
+    # 127.0.0.2: see setup-agents for why not 127.0.0.1
+    basic-memory mcp --transport streamable-http --host 127.0.0.2 --port 8765 --project knowledge 2>&1 \
+      | sed -u 's/^/[memory] /'
+    sleep 5
+  done
+) &
+
+while true; do
+  /opt/devdeck/venv/bin/python /opt/devdeck/app/server.py 2>&1 | sed -u 's/^/[devdeck] /'
+  sleep 2
+done

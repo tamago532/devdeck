@@ -1,0 +1,105 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# newproj <name> [--agent claude|codex|agy]
+#   Creates ~/projects/<name> (git init + first commit), its notes in ~/knowledge and a private GitHub
+#   repository that every commit is pushed to (needs `gh auth login`). devdeck opens the AI in its own tmux session.
+#   Prints "ERROR: <code>" / "WARNING: <code>" lines that devdeck shows translated.
+# newproj        lists the projects
+# newproj __run <agent> <new|open> <lang>   (devdeck runs this inside the project's tmux session)
+set -euo pipefail
+export PATH="/opt/devdeck/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.local/share/mise/shims:$PATH"
+PROJECTS="$HOME/projects"
+
+plan_prompt() {  # plan_prompt <lang> <name>
+  local name=$2
+  case $1 in
+    ja) echo "新しいプロジェクト「$name」を始めます。まず ~/knowledge の index.md、過去のプロジェクト (projects/*/README.md)、learnings/ を確認して、似たものや使えそうな知識があれば教えてください。そのうえで、何を作りたいかを私に質問して、要件を一緒に固めてください。要件が固まったら、言語・フレームワーク・バージョン (mise で固定)・ディレクトリ構成・テストと動作確認の方法を含む実装計画を提案してください。私が計画を承認するまで、ファイルの作成やインストールはしないでください。承認したら、計画の要点を ~/knowledge/projects/$name/README.md と decisions.md に書いてください。" ;;
+    zh) echo "我们开始一个新项目“$name”。请先查看 ~/knowledge 中的 index.md、以前的项目 (projects/*/README.md) 和 learnings/，如果有相似的项目或可用的知识请告诉我。然后请问我想做什么，和我一起确定需求。需求确定后，请提出实现计划，包括语言、框架、版本 (用 mise 固定)、目录结构以及测试和验证方法。在我批准计划之前，请不要创建文件或安装任何东西。批准后，请把计划要点写入 ~/knowledge/projects/$name/README.md 和 decisions.md。请用中文和我交流。" ;;
+    *) echo "We are starting a new project, \"$name\". First look at index.md, the past projects (projects/*/README.md) and learnings/ in ~/knowledge, and tell me about anything similar or useful. Then ask me what I want to build and work out the requirements with me. Once they are settled, propose an implementation plan: language, framework, versions (pinned with mise), folder layout, and how to test and check it. Do not create files or install anything until I approve the plan. After I approve it, write its key points to ~/knowledge/projects/$name/README.md and decisions.md." ;;
+  esac
+}
+
+# Runs inside the project's tmux session
+if [ "${1:-}" = "__run" ]; then
+  set +e  # if the CLI fails to start, keep the session open so its error stays readable
+  agent=$2 mode=$3 lang=${4:-en} name=$(basename "$PWD")
+  [ -f ~/.config/mcp/keys.env ] && { set -a; . ~/.config/mcp/keys.env; set +a; }  # MCP API keys (mcp-keys)
+  prompt=$(plan_prompt "$lang" "$name")
+  case $agent in
+    codex)
+      if [ "$mode" = new ]; then codex --dangerously-bypass-approvals-and-sandbox "$prompt"
+      else codex resume --last --dangerously-bypass-approvals-and-sandbox || codex --dangerously-bypass-approvals-and-sandbox; fi ;;
+    agy)
+      # Plan mode first; the flag only skips tool prompts. Its file tools stay in the project, so add the notes.
+      if [ "$mode" = new ]; then agy --add-dir "$HOME/knowledge" --mode plan --dangerously-skip-permissions -i "$prompt"
+      else agy --add-dir "$HOME/knowledge" -c --dangerously-skip-permissions; fi ;;
+    *)
+      # Plan mode first; after approving the plan the menu offers full auto
+      if [ "$mode" = new ]; then claude --permission-mode plan --allow-dangerously-skip-permissions "$prompt"
+      else claude --continue --allow-dangerously-skip-permissions || claude --allow-dangerously-skip-permissions; fi ;;
+  esac
+  status=$?
+  if [ $status -ne 0 ]; then
+    if ! command -v "$agent" >/dev/null; then
+      echo; echo "$agent is not installed yet. Wait for the first-start setup to finish (devdeck shows its progress)."
+    else
+      echo; echo "$agent exited with code $status. If it asks you to log in, run it here: $agent"
+    fi
+  fi
+  exec bash -l
+fi
+
+if [ $# -eq 0 ]; then
+  echo "Projects in $PROJECTS:"; ls -1 "$PROJECTS" 2>/dev/null | sed 's/^/  /'
+  echo "Usage: newproj <name> [--agent claude|codex|agy]"; exit 1
+fi
+
+name=$1; shift
+while [ $# -gt 0 ]; do
+  case $1 in
+    --agent) shift ;;  # the agent is remembered by devdeck; accepted here so both can share one call
+    *) echo "Unknown option: $1"; exit 1 ;;
+  esac
+  shift
+done
+[[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "Project name: letters, digits, '.', '_', '-' only"; exit 1; }
+dir="$PROJECTS/$name"
+[ ! -e "$dir" ] || { echo "$dir already exists"; exit 1; }
+
+# Every project is backed up to GitHub, so check it before creating anything.
+gh auth token >/dev/null 2>&1 || { echo "ERROR: github_login"; echo "Log in to GitHub first: gh auth login"; exit 1; }
+# A repository of that name would mix with this project.
+if out=$(cd "$HOME" && gh repo view "$name" --json name 2>&1); then
+  echo "ERROR: github_repo_exists"; echo "A GitHub repository named $name already exists. Choose another name."; exit 1
+fi
+[[ "$out" == *"Could not resolve to a Repository"* ]] || { echo "ERROR: github_unreachable"; echo "$out"; exit 1; }
+git-identity
+
+mkdir -p "$dir"
+git -C "$dir" init -q -b main
+cat > "$dir/.gitignore" <<'IGNORE'
+# Secrets stay out of the repository, which every commit is pushed to
+.env
+.env.*
+!.env.example
+secrets.env
+*.pem
+*.key
+*.keystore
+*.jks
+*.pfx
+id_rsa*
+id_ed25519*
+
+node_modules/
+.venv/
+__pycache__/
+dist/
+build/
+.DS_Store
+IGNORE
+git -C "$dir" add .gitignore
+git -C "$dir" commit -q -m "Initial commit"
+echo "Created $dir"
+knowledge-project create "$name"
+project-github "$dir" >/dev/null 2>&1 || echo "WARNING: github_failed"

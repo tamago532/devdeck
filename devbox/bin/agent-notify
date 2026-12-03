@@ -1,0 +1,35 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# Tells your phone which project's AI finished or is waiting for you (through devdeck-notify).
+#   Claude Code hooks: agent-notify claude stop|notification   (event JSON on stdin)
+#   Codex notify:      agent-notify codex '<event JSON>'
+#   Antigravity:       agent-notify agy                        (event JSON on stdin, if its hooks are set up)
+# Never fails the caller.
+export PATH="/opt/devdeck/bin:$PATH"
+tool=${1:-agent}
+
+if [ "$tool" = codex ]; then
+  json=${2:-}
+  [ "$(jq -r '.type // empty' <<<"$json" 2>/dev/null)" = agent-turn-complete ] || exit 0
+  cwd=$(jq -r '.cwd // empty' <<<"$json"); [ -n "$cwd" ] || cwd=$PWD
+  label=Codex priority=default
+  body=$(jq -r '."last-assistant-message" // empty' <<<"$json")
+else
+  event=${2:-stop}; json=$(cat)
+  cwd=$(jq -r '.cwd // empty' <<<"$json" 2>/dev/null); [ -n "$cwd" ] || cwd=$PWD
+  label=$([ "$tool" = agy ] && echo Antigravity || echo Claude)
+  if [ "$event" = notification ]; then
+    priority=high; body=$(jq -r '.message // empty' <<<"$json")
+    [ -n "$body" ] || body="Waiting for your input"
+  else
+    priority=default
+    transcript=$(jq -r '.transcript_path // empty' <<<"$json")
+    body=$( [ -f "$transcript" ] && tail -n 200 "$transcript" \
+      | jq -rs '[.[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text] | last // empty' 2>/dev/null )
+  fi
+fi
+[ -n "$body" ] || body="Done"
+
+project=""
+case $cwd in "$HOME/projects/"*) project=${cwd#"$HOME/projects/"}; project=${project%%/*} ;; esac
+devdeck-notify --project "$project" --priority "$priority" "$(basename "$cwd") ($label)" "${body:0:300}"

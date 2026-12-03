@@ -1,0 +1,20 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# project-push <branch>   (run by the post-commit hook from project-github, in the background)
+#   Sends a branch to origin, one push at a time per repository. Never forces; the next commit retries.
+#   A failure is sent as a notification, because a silent failure means no backup.
+export PATH="/opt/devdeck/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.local/share/mise/shims:$PATH"
+export GIT_TERMINAL_PROMPT=0
+unset GIT_INDEX_FILE
+
+branch=${1:?Usage: project-push <branch>}
+common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 0
+git remote get-url origin >/dev/null 2>&1 || exit 0
+
+if out=$(flock -w 300 "$common/auto-push.lock" timeout 120 git push -q origin "$branch" 2>&1); then
+  exit 0
+fi
+project=$(basename "$(git rev-parse --show-toplevel)")
+echo "$(date '+%F %T') $branch: $out" >> "$common/auto-push.log"
+devdeck-notify --project "$project" --priority high "$project: GitHub push failed" "$branch: ${out:0:250}"
+exit 0

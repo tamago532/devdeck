@@ -1,0 +1,37 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# deploy: ask the deployer to run a project as its own Tailscale machine.
+#   deploy [project]           build + start (default: the project you are in under ~/projects)
+#   deploy list                deployed apps and their state
+#   deploy logs <app> [n]      last n log lines of the app (default 200)
+#   deploy check <app> [path]  GET the app's URL from the deployer (devbox itself can't reach it)
+#   deploy stop|start|remove <app>
+# The project needs deploy.yaml + Dockerfile in its root; see ~/.agents/AGENTS.md for the format.
+set -euo pipefail
+[ -n "${DEPLOYER_URL:-}" ] && [ -n "${DEPLOYER_TOKEN:-}" ] || { echo "Deploying is not set up on this server."; exit 1; }
+call() { curl -s --fail-with-body -m "${TIMEOUT:-30}" -H "Authorization: Bearer $DEPLOYER_TOKEN" "$@"; }
+
+current_project() {
+  local root; root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+  case "$root" in
+    "$HOME/projects/"*) echo "${root#"$HOME/projects/"}" | cut -d/ -f1 ;;
+    *) echo "Run inside ~/projects/<name> or pass the project name" >&2; exit 1 ;;
+  esac
+}
+
+case "${1:-}" in
+  -h|--help) sed -n '3,9p' "$0" | sed 's/^# \{0,1\}//' ;;
+  list)
+    call "$DEPLOYER_URL/apps" | jq -r '.[] | "\(.name)\t\(if .public then "public" elif .funnel_pending then "pending" else "tailnet" end)\t\(.services | to_entries | map("\(.key)=\(.value)") | join(","))\t\(.url)"' \
+      | awk -F'\t' '{printf "%-24s %-8s %-36s %s\n", $1, $2, $3, $4}' ;;
+  logs) call "$DEPLOYER_URL/apps/${2:?app name}/logs?tail=${3:-200}" ;;
+  check) call -G --data-urlencode "path=${3:-/}" "$DEPLOYER_URL/apps/${2:?app name}/check" | jq . ;;
+  stop|start|remove) TIMEOUT=330 call -X POST "$DEPLOYER_URL/apps/${2:?app name}/$1" | jq -r '.log // .error' ;;
+  *)
+    project=${1:-$(current_project)}
+    echo "Deploying $project (the image is built on the server; this can take a few minutes)..."
+    TIMEOUT=1500 call -X POST -H "Content-Type: application/json" -d "$(jq -nc --arg p "$project" '{project:$p}')" \
+      "$DEPLOYER_URL/deploy" \
+      | jq -r 'if .error then "ERROR: \(.error)" else "URL: \(.url)\n\(if .funnel == "pending" then "Public access: waiting for the owner to approve it in the admin page (tailnet only until then)" elif .funnel then "Public: \(.funnel)" else "Tailnet only" end)\n\(if .secrets then "Secrets: \(.secrets) (values are on the server; the owner can see them in the admin page)\n" else "" end)--- build log (tail) ---\n\(.log)" end'
+    ;;
+esac

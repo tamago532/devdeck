@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0b0f">
+  <link rel="stylesheet" href="/style.css">
+  <title>devdeck admin</title>
+</head>
+<body>
+  <header>
+    <h1>devdeck admin</h1>
+    <a id="devdeck-link" href="#" target="_blank" rel="noopener" data-i18n="open_devdeck"></a>
+    <select id="lang" data-i18n-label="language">
+      <option value="ja">日本語</option>
+      <option value="en">English</option>
+      <option value="zh">简体中文</option>
+    </select>
+  </header>
+
+  <main>
+    <section>
+      <div class="head">
+        <h2 data-i18n="apps"></h2>
+        <button id="reload" type="button" data-i18n="reload"></button>
+      </div>
+      <ul id="apps" class="list"></ul>
+      <p id="apps-empty" class="muted" data-i18n="no_apps" hidden></p>
+    </section>
+
+    <section>
+      <h2 data-i18n="notifications"></h2>
+      <p class="muted" data-i18n="notify_hint"></p>
+      <form id="notify-form" autocomplete="off">
+        <label for="ntfy-url" data-i18n="ntfy_url"></label>
+        <input id="ntfy-url" type="url" spellcheck="false" placeholder="https://ntfy.sh/your-secret-topic">
+        <label for="ntfy-token" data-i18n="ntfy_token"></label>
+        <input id="ntfy-token" type="password" spellcheck="false" autocomplete="new-password">
+        <label for="discord" data-i18n="discord_webhook"></label>
+        <input id="discord" type="password" spellcheck="false" autocomplete="new-password" placeholder="https://discord.com/api/webhooks/…">
+        <label for="notify-lang" data-i18n="notify_lang"></label>
+        <select id="notify-lang">
+          <option value="ja">日本語</option>
+          <option value="en">English</option>
+          <option value="zh">简体中文</option>
+        </select>
+        <p class="muted" data-i18n="secret_fields_hint"></p>
+        <div class="row">
+          <button class="primary" type="submit" data-i18n="save"></button>
+          <button id="notify-test" type="button" data-i18n="send_test"></button>
+          <button id="clear-token" type="button" data-i18n="clear_token"></button>
+          <button id="clear-discord" type="button" data-i18n="clear_discord"></button>
+        </div>
+      </form>
+    </section>
+
+    <section>
+      <h2 data-i18n="devices"></h2>
+      <p class="muted" data-i18n="devices_hint"></p>
+      <ul id="devices" class="list"></ul>
+      <h3 data-i18n="tailnet_devices"></h3>
+      <ul id="tailnet-devices" class="list"></ul>
+      <form id="device-form" class="row" autocomplete="off">
+        <input id="device-ip" required spellcheck="false" placeholder="100.x.y.z" data-i18n-label="ip">
+        <input id="device-label" spellcheck="false" data-i18n-placeholder="label" data-i18n-label="label">
+        <button type="submit" data-i18n="allow"></button>
+      </form>
+    </section>
+
+    <section>
+      <h2 data-i18n="builds"></h2>
+      <p class="muted" id="builds-text"></p>
+    </section>
+  </main>
+
+  <div id="toast" role="status" hidden></div>
+
+  <dialog id="remove">
+    <form method="dialog">
+      <h2 id="remove-title"></h2>
+      <p id="remove-text"></p>
+      <label for="remove-name" id="remove-label"></label>
+      <input id="remove-name" autocomplete="off" spellcheck="false" autocapitalize="off">
+      <div class="row">
+        <button id="remove-ok" class="danger" value="yes" data-i18n="delete" disabled></button>
+        <button value="" data-i18n="cancel"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="viewer">
+    <h2 id="viewer-title"></h2>
+    <pre id="viewer-body"></pre>
+    <div class="row">
+      <button id="viewer-copy" type="button" data-i18n="copy"></button>
+      <button id="viewer-close" type="button" data-i18n="close"></button>
+    </div>
+  </dialog>
+
+  <script src="/admin.js"></script>
+</body>
+</html>

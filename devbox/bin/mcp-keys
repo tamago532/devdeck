@@ -1,0 +1,64 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# mcp-keys [service...]: register MCP servers that need an API key, for Claude Code, Codex and Antigravity.
+#   Services: tavily (web search), snyk (security scans). With no arguments it asks about all of them.
+#   Asks for each key without showing it; leave one empty to skip. Keys are kept in ~/.config/mcp/keys.env
+#   (mode 600), which newproj loads before starting an AI. Run it in devdeck's home terminal.
+set -euo pipefail
+export PATH="/opt/devdeck/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.local/share/mise/shims:$PATH"
+cd ~
+
+ALL=(tavily snyk)
+services=("$@"); [ ${#services[@]} -gt 0 ] || services=("${ALL[@]}")
+for s in "${services[@]}"; do
+  [[ " ${ALL[*]} " == *" $s "* ]] || { echo "Unknown service: $s (choose from: ${ALL[*]})"; exit 1; }
+done
+
+KEYS=~/.config/mcp/keys.env
+mkdir -p "$(dirname "$KEYS")"; touch "$KEYS"; chmod 600 "$KEYS"
+
+ask() {  # ask VAR "label" -> sets VAR (empty = skip)
+  local var=$1 label=$2 value
+  read -r -s -p "$label (empty = skip): " value </dev/tty; echo
+  printf -v "$var" '%s' "$value"
+}
+save() {
+  grep -v "^$1=" "$KEYS" > "$KEYS.tmp" || true
+  printf '%s=%s\n' "$1" "$2" >> "$KEYS.tmp"; mv "$KEYS.tmp" "$KEYS"; chmod 600 "$KEYS"
+}
+reset() {
+  claude mcp remove -s user "$1" >/dev/null 2>&1 || true
+  ! has codex || codex-mcp remove "$1"
+  agy mcp remove "$1" >/dev/null 2>&1 || true
+}
+reused() {  # a key equal to another saved key is likely a paste mix-up
+  if grep -v "^$1=" "$KEYS" | cut -d= -f2- | grep -qxF -- "$2"; then
+    echo "  ! this is the same value as another saved key; skipped. Run again with the right key."; return 0
+  fi
+  return 1
+}
+has() { command -v "$1" >/dev/null; }
+
+for s in "${services[@]}"; do
+  case $s in
+    tavily)
+      ask TAVILY_API_KEY "Tavily API key"
+      if [ -n "$TAVILY_API_KEY" ] && ! reused TAVILY_API_KEY "$TAVILY_API_KEY"; then
+        save TAVILY_API_KEY "$TAVILY_API_KEY"; reset tavily
+        ! has claude || timeout 60 claude mcp add -s user -t http tavily https://mcp.tavily.com/mcp/ -H "Authorization: Bearer $TAVILY_API_KEY" </dev/null >/dev/null
+        ! has codex || codex-mcp url tavily https://mcp.tavily.com/mcp/ TAVILY_API_KEY
+        ! has agy || timeout 60 agy mcp add --header "Authorization: Bearer $TAVILY_API_KEY" tavily https://mcp.tavily.com/mcp/ </dev/null >/dev/null
+        echo "  tavily registered"
+      fi ;;
+    snyk)
+      ask SNYK_TOKEN "Snyk API token (Account settings > Auth Token)"
+      if [ -n "$SNYK_TOKEN" ] && ! reused SNYK_TOKEN "$SNYK_TOKEN"; then
+        save SNYK_TOKEN "$SNYK_TOKEN"; reset snyk
+        ! has claude || claude mcp add -s user snyk -e SNYK_TOKEN="$SNYK_TOKEN" -- npx -y snyk@latest mcp -t stdio </dev/null >/dev/null
+        ! has codex || codex-mcp cmd snyk --env SNYK_TOKEN="$SNYK_TOKEN" -- npx -y snyk@latest mcp -t stdio
+        ! has agy || agy mcp add --env SNYK_TOKEN="$SNYK_TOKEN" snyk npx -y snyk@latest mcp -t stdio </dev/null >/dev/null
+        echo "  snyk registered"
+      fi ;;
+  esac
+done
+echo "Done. Projects opened from now on can use the new servers (stop and reopen a running one)."

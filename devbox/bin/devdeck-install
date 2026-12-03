@@ -1,0 +1,63 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# devdeck-install [--upgrade]
+#   Installs the tools into the persisted home: mise, Node 24, uv, Claude Code, Codex, Antigravity CLI,
+#   basic-memory and Playwright's Chromium, then wires them together (setup-agents).
+#   Runs at every container start and only installs what is missing; --upgrade reinstalls the AI CLIs.
+#   Progress goes to ~/.local/share/devdeck/setup.json, which devdeck shows on its home page.
+set -uo pipefail
+export PATH="/opt/devdeck/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.local/share/mise/shims:$PATH"
+export NPM_CONFIG_PREFIX="$HOME/.npm-global"
+
+BASIC_MEMORY_VERSION=0.24.1
+PLAYWRIGHT_VERSION=1.64.0-alpha-1790635538000  # the Playwright that @playwright/mcp@0.0.83 uses
+STATE=~/.local/share/devdeck/setup.json
+mkdir -p "$(dirname "$STATE")"
+upgrade=0; [ "${1:-}" = --upgrade ] && upgrade=1
+failed=()
+
+state() { jq -nc --arg s "$1" --arg step "$2" --arg t "$(date -Is)" '{state:$s, step:$step, at:$t}' > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"; }
+step() {  # step <name> <command...>
+  local name=$1; shift
+  state running "$name"
+  echo "== $name"
+  if ! "$@"; then
+    echo "!! $name failed"; failed+=("$name")
+  fi
+}
+missing() { [ $upgrade = 1 ] || ! command -v "$1" >/dev/null; }
+
+install_mise() { [ -x ~/.local/bin/mise ] || curl -fsSL https://mise.run | sh; }
+install_runtimes() {
+  mise use -g -y node@24 uv@latest >/dev/null && mise reshim
+  npm config set prefix "$HOME/.npm-global" >/dev/null
+}
+install_claude() { missing claude || return 0; curl -fsSL https://claude.ai/install.sh | bash; }
+install_codex() { missing codex || return 0; npm i -g @openai/codex; }
+install_agy() { missing agy || return 0; curl -fsSL https://antigravity.google/cli/install.sh | bash; }
+install_memory() {
+  [ "$(basic-memory --version 2>/dev/null | grep -o '[0-9][0-9.]*' | head -1)" = "$BASIC_MEMORY_VERSION" ] && return 0
+  uv tool install --force "basic-memory==$BASIC_MEMORY_VERSION"
+}
+install_chromium() {
+  ls -d ~/.cache/ms-playwright/chromium-* >/dev/null 2>&1 && [ $upgrade = 0 ] && return 0
+  npx -y "playwright@$PLAYWRIGHT_VERSION" install chromium </dev/null
+}
+
+step mise install_mise
+step "node + uv" install_runtimes
+step "Claude Code" install_claude
+step Codex install_codex
+step "Antigravity CLI" install_agy
+step basic-memory install_memory
+step Chromium install_chromium
+step "agent settings" setup-agents
+
+if [ ${#failed[@]} -eq 0 ]; then
+  state "done" ""
+  echo "== devdeck-install finished"
+else
+  state failed "$(IFS=,; echo "${failed[*]}")"
+  echo "!! devdeck-install finished with failures: ${failed[*]}"
+  exit 1
+fi

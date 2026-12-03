@@ -1,0 +1,34 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# project-github <dir>
+#   Creates a private GitHub repository named after <dir>, pushes to it, and turns on a push after every commit.
+#   With an origin already set, it only turns on the push. newproj calls this; run it by hand if it failed there
+#   (devdeck then says "GitHub could not be reached").
+set -euo pipefail
+export PATH="/opt/devdeck/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.local/share/mise/shims:$PATH"
+
+dir=$(readlink -f "${1:?Usage: project-github <dir>}")
+name=$(basename "$dir")
+git -C "$dir" rev-parse --git-dir >/dev/null
+gh auth status >/dev/null 2>&1 || { echo "Log in to GitHub first: gh auth login"; exit 1; }
+git-identity
+
+hook=$(git -C "$dir" rev-parse --path-format=absolute --git-path hooks/post-commit)
+if [ -e "$hook" ] && ! grep -q project-push "$hook"; then
+  echo "A different post-commit hook is already there: $hook"; exit 1
+fi
+
+if ! git -C "$dir" remote get-url origin >/dev/null 2>&1; then
+  gh repo create "$name" --private --source "$dir" --remote origin --push >/dev/null
+fi
+
+mkdir -p "$(dirname "$hook")"
+cat > "$hook" <<'HOOK'
+#!/bin/sh
+# Backs each commit up to GitHub (see project-github). Runs in the background and never fails the commit.
+branch=$(git symbolic-ref --short -q HEAD) || exit 0
+nohup /opt/devdeck/bin/project-push "$branch" >/dev/null 2>&1 &
+exit 0
+HOOK
+chmod +x "$hook"
+git -C "$dir" remote get-url origin

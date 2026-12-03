@@ -1,0 +1,124 @@
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# Run ./devdeck.sh setup first: it writes .env. Then ./devdeck.sh up.
+#
+#   devdeck-ts  Tailscale machine "devdeck": https://devdeck.<tailnet>.ts.net -> the devdeck web app
+#   devbox      the sandbox the AI CLIs run in (shares devdeck-ts's network; no docker.sock, no ports)
+#   admin-ts    Tailscale machine "devdeck-admin": the owner's admin page
+#   deployer    builds and runs apps on Docker (holds docker.sock, so devbox never gets it)
+#
+# host/firewall.sh keeps every devdeck-* bridge (devbox, builds, apps) on the internet only.
+name: devdeck
+
+services:
+  devdeck-ts:
+    image: tailscale/tailscale:stable
+    hostname: ${DEVDECK_HOSTNAME:-devdeck}
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?run ./devdeck.sh setup}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "true"
+    volumes:
+      - ./data/ts/devdeck:/var/lib/tailscale
+      - ./tailscale/devdeck.json:/config/serve.json:ro
+    networks:
+      box: {}
+    restart: unless-stopped
+
+  devbox:
+    build:
+      context: ./devbox
+      args:
+        UID: ${DEVDECK_UID:-1000}
+        GID: ${DEVDECK_GID:-1000}
+    image: devdeck-devbox:local
+    network_mode: service:devdeck-ts
+    depends_on: [devdeck-ts]
+    init: true
+    environment:
+      DEPLOYER_URL: http://${BOX_GATEWAY:-10.89.0.1}:8095
+      DEPLOYER_TOKEN: ${DEPLOY_TOKEN:?run ./devdeck.sh setup}
+      DEVDECK_HOSTNAME: ${DEVDECK_HOSTNAME:-devdeck}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./data/home:/home/dev
+      # Only the device list; the rest of config/ (notification URLs) stays out of devbox
+      - ./config/devbox:/etc/devdeck:ro
+    # Keep a runaway agent from starving the rest of the server
+    mem_limit: ${DEVBOX_MEMORY:-6g}
+    cpus: ${DEVBOX_CPUS:-4}
+    pids_limit: 4096
+    restart: unless-stopped
+
+  admin-ts:
+    image: tailscale/tailscale:stable
+    hostname: ${ADMIN_HOSTNAME:-devdeck-admin}
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?run ./devdeck.sh setup}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "true"
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      # Lets the deployer reach apps on the tailnet (deploy check). 127.0.0.2, not 127.0.0.1: userspace
+      # Tailscale hands tailnet connections to 127.0.0.1, which would open this proxy to the tailnet.
+      TS_OUTBOUND_HTTP_PROXY_LISTEN: 127.0.0.2:1056
+    volumes:
+      - ./data/ts/admin:/var/lib/tailscale
+      - ./tailscale/admin.json:/config/serve.json:ro
+      - admin-ts-socket:/var/run/tailscale
+    networks:
+      admin:
+        ipv4_address: ${ADMIN_IP:-10.89.1.2}
+    ports:
+      # The deployer API, published only on the devbox network's gateway address
+      - ${BOX_GATEWAY:-10.89.0.1}:8095:8095
+    restart: unless-stopped
+
+  deployer:
+    build: ./deployer
+    image: devdeck-deployer:local
+    network_mode: service:admin-ts
+    depends_on: [admin-ts]
+    # The owner's UID, so generated stacks and builds stay theirs; DOCKER_GID gives access to docker.sock
+    user: ${DEVDECK_UID:-1000}:${DEVDECK_GID:-1000}
+    group_add:
+      - ${DOCKER_GID:?run ./devdeck.sh setup}
+    environment:
+      DEVDECK_DIR: ${DEVDECK_DIR:?run ./devdeck.sh setup}
+      DEPLOY_TOKEN: ${DEPLOY_TOKEN}
+      TS_AUTHKEY: ${TS_AUTHKEY}
+      TS_TAILNET: ${TS_TAILNET:-}
+      DEVDECK_HOSTNAME: ${DEVDECK_HOSTNAME:-devdeck}
+      ADMIN_HOSTNAME: ${ADMIN_HOSTNAME:-devdeck-admin}
+      LISTEN: ${ADMIN_IP:-10.89.1.2}:8095
+      APPS_PREFIX: ${APPS_PREFIX:-10.90}
+      BUILD_SUBNET: ${BUILD_SUBNET:-10.89.2.0/24}
+      DOCKER_CONFIG: ${DEVDECK_DIR}/data/deployer/docker
+      HOME: /tmp
+      TZ: ${TZ:-UTC}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Same path as on the host, so build contexts and bind mounts in generated stacks resolve the same
+      - ${DEVDECK_DIR}/data:${DEVDECK_DIR}/data
+      - ./config:/config
+      - admin-ts-socket:/var/run/tailscale:ro
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    restart: unless-stopped
+
+networks:
+  box:
+    driver_opts:
+      com.docker.network.bridge.name: devdeck-box
+    ipam:
+      config:
+        - subnet: ${BOX_SUBNET:-10.89.0.0/24}
+          gateway: ${BOX_GATEWAY:-10.89.0.1}
+  admin:
+    ipam:
+      config:
+        - subnet: ${ADMIN_SUBNET:-10.89.1.0/24}
+
+volumes:
+  admin-ts-socket: {}

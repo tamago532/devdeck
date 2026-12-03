@@ -1,0 +1,58 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# rmproj <name> [-y]
+#   Deletes ~/projects/<name> together with its tmux session and its Claude Code / Codex history.
+#   Its notes in ~/knowledge/projects/<name>/ are kept and marked deleted. The GitHub repository is kept.
+#   Refuses while the project is still deployed (run `deploy remove <app>` first). -y skips the question.
+set -euo pipefail
+export PATH="/opt/devdeck/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.local/share/mise/shims:$PATH"
+
+name=${1:-}
+if [ -z "$name" ]; then
+  echo "Usage: rmproj <name> [-y]"; echo "Projects:"; ls -1 ~/projects 2>/dev/null | sed 's/^/  /'; exit 1
+fi
+[[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Invalid project name: $name"; exit 1; }
+dir="$HOME/projects/$name"
+[ -d "$dir" ] || { echo "No such project: $dir"; exit 1; }
+
+if [ -n "${DEPLOYER_URL:-}" ] && [ -n "${DEPLOYER_TOKEN:-}" ]; then
+  if apps=$(curl -s --fail -m 10 -H "Authorization: Bearer $DEPLOYER_TOKEN" "$DEPLOYER_URL/apps"); then
+    deployed=$(jq -r --arg p "$name" '.[] | select(.project == $p) | .name' <<<"$apps")
+    if [ -n "$deployed" ]; then
+      echo "This project is still deployed as: $deployed"; echo "Remove it first: deploy remove $deployed"; exit 1
+    fi
+  else
+    echo "Could not ask the deployer whether this project is deployed; nothing was deleted."; exit 1
+  fi
+fi
+
+echo "Deleting $dir"
+if git -C "$dir" rev-parse HEAD >/dev/null 2>&1; then
+  changes=$(git -C "$dir" status --porcelain | wc -l)
+  [ "$changes" -eq 0 ] || echo "  ! $changes uncommitted file(s)"
+  if [ -z "$(git -C "$dir" remote)" ]; then
+    echo "  ! no git remote: the commits exist only here"
+  elif [ -n "$(git -C "$dir" log --branches --not --remotes --oneline 2>/dev/null)" ]; then
+    echo "  ! some commits are not pushed"
+  fi
+fi
+if [ "${2:-}" != "-y" ]; then
+  read -r -p "Delete it permanently? [y/N] " answer
+  [[ "$answer" =~ ^[Yy]$ ]] || { echo "Cancelled."; exit 1; }
+fi
+
+origin=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
+rm -rf "$dir" "$HOME/.local/share/devdeck/uploads/$name"
+knowledge-project deleted "$name"
+
+# Claude Code keeps history per directory, named after the path with non-alphanumerics as '-'
+rm -rf "$HOME/.claude/projects/$(printf '%s' "$dir" | sed 's/[^A-Za-z0-9]/-/g')"
+# Codex keeps sessions by date; drop the ones that ran in this directory
+if [ -d ~/.codex/sessions ]; then
+  grep -rlF "\"cwd\":\"$dir\"" ~/.codex/sessions 2>/dev/null | xargs -r rm -f || true
+fi
+
+echo "Deleted $name."
+[ -z "$origin" ] || echo "The GitHub repository is kept; delete it on GitHub if you no longer need it: $origin"
+# Last, since rmproj may be running inside that very session
+tmux -L deck kill-session -t "=${name//./\~}" 2>/dev/null || true

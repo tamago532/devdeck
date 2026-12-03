@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+"""codex-mcp: add or remove an MCP server in ~/.codex/config.toml without running `codex mcp add`.
+
+`codex mcp add --url` starts an OAuth login when the server offers one and then waits for a browser, which a
+headless setup never finishes. This writes the same [mcp_servers.<name>] table directly.
+
+  codex-mcp url <name> <url> [BEARER_TOKEN_ENV_VAR]
+  codex-mcp cmd <name> [--env KEY=VALUE ...] -- <command> [args...]
+  codex-mcp remove <name>
+"""
+import json
+import os
+import re
+import sys
+
+CONFIG = os.path.expanduser("~/.codex/config.toml")
+
+
+def q(value):
+    return json.dumps(value, ensure_ascii=False)  # a JSON string is a valid TOML basic string
+
+
+def strip_server(text, name):
+    """Removes [mcp_servers.<name>] and its sub-tables ([mcp_servers.<name>.env] ...)."""
+    out, skipping = [], False
+    header = re.compile(r"^\s*\[+\s*([^\]]+?)\s*\]+\s*(#.*)?$")
+    for line in text.splitlines(keepends=True):
+        m = header.match(line)
+        if m:
+            key = m.group(1).replace('"', "")
+            skipping = key == f"mcp_servers.{name}" or key.startswith(f"mcp_servers.{name}.")
+        if not skipping:
+            out.append(line)
+    return "".join(out)
+
+
+def main(argv):
+    if len(argv) < 2 or argv[0] not in ("url", "cmd", "remove"):
+        sys.exit(__doc__)
+    action, name = argv[0], argv[1]
+    if not re.match(r"^[A-Za-z0-9_-]+$", name):
+        sys.exit("bad server name")
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    text = open(CONFIG).read() if os.path.exists(CONFIG) else ""
+    text = strip_server(text, name).rstrip("\n")
+    block = ""
+    if action == "url":
+        block = f"\n\n[mcp_servers.{name}]\nurl = {q(argv[2])}\n"
+        if len(argv) > 3:
+            block += f"bearer_token_env_var = {q(argv[3])}\n"
+    elif action == "cmd":
+        rest, env = argv[2:], {}
+        while rest and rest[0] == "--env":
+            k, _, v = rest[1].partition("=")
+            env[k] = v
+            rest = rest[2:]
+        if not rest or rest[0] != "--" or len(rest) < 2:
+            sys.exit(__doc__)
+        command, args = rest[1], rest[2:]
+        block = f"\n\n[mcp_servers.{name}]\ncommand = {q(command)}\nargs = [{', '.join(q(a) for a in args)}]\n"
+        if env:
+            block += f"\n[mcp_servers.{name}.env]\n" + "".join(f"{k} = {q(v)}\n" for k, v in env.items())
+    text = (text + block).lstrip("\n")
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text if text.endswith("\n") else text + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

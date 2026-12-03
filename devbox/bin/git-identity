@@ -1,0 +1,12 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# git-identity: when git still uses devdeck's placeholder identity and `gh` is logged in, switch to your GitHub
+# name and private noreply address (so commits on GitHub show up as yours without exposing your email).
+# Your own `git config --global user.email ...` is never touched. Called by newproj and project-github.
+current=$(git config --global user.email 2>/dev/null || true)
+[ -z "$current" ] || [ "$current" = devdeck@localhost ] || exit 0
+info=$(gh api user --jq '"\(.id) \(.login) \(.name // "")"' 2>/dev/null) || exit 0
+read -r id login name <<<"$info"
+[ -n "$id" ] && [ -n "$login" ] || exit 0
+git config --global user.name "${name:-$login}"
+git config --global user.email "${id}+${login}@users.noreply.github.com"

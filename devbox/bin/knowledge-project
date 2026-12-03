@@ -1,0 +1,52 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# knowledge-project create|deleted <name>
+#   Keeps ~/knowledge/projects/<name>/ in step with ~/projects (called by newproj and rmproj).
+#   create   adds projects/<name>/README.md (status: planning) and a line in index.md
+#   deleted  marks the project deleted but keeps its notes, so agents still learn from past projects
+# Never fails the caller: problems are ignored.
+set -uo pipefail
+
+K="$HOME/knowledge"
+action=${1:-} name=${2:-}
+[ -d "$K" ] && [ -n "$name" ] || exit 0
+readme="$K/projects/$name/README.md"
+today=$(date +%F)
+
+case $action in
+  create)
+    [ -f "$readme" ] && exit 0
+    mkdir -p "$K/projects/$name"
+    cat > "$readme" <<EOF
+---
+title: $name
+type: project
+status: planning
+created: $today
+repo: ~/projects/$name
+tags: [project]
+---
+# $name
+
+<!-- The AI fills this in once the plan is settled: purpose, stack and versions, URLs, current state -->
+
+- Decisions: [[projects/$name/decisions]]
+- Log: [[projects/$name/log]]
+EOF
+    touch "$K/index.md"
+    [ -z "$(tail -c1 "$K/index.md")" ] || echo >> "$K/index.md"  # basic-memory may drop the final newline
+    grep -qF "[[projects/$name/README|$name]]" "$K/index.md" ||
+      printf -- '- [[projects/%s/README|%s]] — planning (%s)\n' "$name" "$name" "$today" >> "$K/index.md"
+    msg="knowledge: add project $name"
+    ;;
+  deleted)
+    [ -f "$readme" ] || exit 0
+    sed -i "0,/^status:.*/s//status: deleted/" "$readme"
+    grep -q "^deleted:" "$readme" || sed -i "0,/^status:.*/s//&\ndeleted: $today/" "$readme"
+    sed -i "s#^\(- \[\[projects/$name/README|$name\]\]\) — .*#\1 — deleted ($today)#" "$K/index.md"
+    msg="knowledge: mark project $name deleted"
+    ;;
+  *) echo "Usage: knowledge-project create|deleted <name>" >&2; exit 1 ;;
+esac
+
+git -C "$K" add -A >/dev/null 2>&1 && git -C "$K" commit -qm "$msg" >/dev/null 2>&1 || true

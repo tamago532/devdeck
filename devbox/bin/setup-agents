@@ -1,0 +1,91 @@
+#!/bin/bash
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+# setup-agents: gives Claude Code, Codex and Antigravity the same rules, skills, MCP servers and notifications.
+#   Rules:  ~/.agents/AGENTS.md  -> ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md (symlinks)
+#   Skills: ~/.agents/skills     -> ~/.claude/skills, ~/.gemini/config/skills (Codex reads ~/.agents/skills)
+#   MCP:    context7, playwright, basic-memory (the shared notes in ~/knowledge)
+#   Hooks:  Claude Code Stop/Notification and Codex notify run agent-notify
+# Safe to re-run: files you replaced with your own are left alone.
+set -uo pipefail
+export PATH="/opt/devdeck/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.local/share/mise/shims:$PATH"
+cd ~
+
+# 127.0.0.2, not 127.0.0.1: the Tailscale sidecar runs in userspace mode and hands tailnet connections to
+# 127.0.0.1:<port>, which would put the notes on the tailnet without a login.
+MEMORY_URL=http://127.0.0.2:8765/mcp
+PLAYWRIGHT=(npx -y @playwright/mcp@0.0.83 --headless --browser chromium --isolated)
+has() { command -v "$1" >/dev/null; }
+
+link() {  # link <target> <link path>: only replaces a missing file or an old symlink
+  mkdir -p "$(dirname "$2")"
+  if [ -L "$2" ] || [ ! -e "$2" ]; then ln -sfn "$1" "$2"
+  else echo "  kept your own $2 (not linked to $1)"; fi
+}
+
+# Rules and skills
+mkdir -p ~/.agents/skills
+if [ ! -f ~/.agents/AGENTS.md ]; then
+  sed "s/@DEVDECK_HOSTNAME@/${DEVDECK_HOSTNAME:-devdeck}/g" /opt/devdeck/skel/AGENTS.md > ~/.agents/AGENTS.md
+fi
+link ~/.agents/AGENTS.md ~/.claude/CLAUDE.md
+link ~/.agents/AGENTS.md ~/.codex/AGENTS.md
+link ~/.agents/AGENTS.md ~/.gemini/GEMINI.md
+link ~/.agents/skills ~/.claude/skills
+link ~/.agents/skills ~/.gemini/config/skills
+
+# Git needs a name for commits. Until the owner sets their own (or logs in to GitHub, see project-github),
+# use a placeholder so the first commits of new projects don't fail.
+if [ -z "$(git config --global user.email)" ]; then
+  git config --global user.name "devdeck"
+  git config --global user.email "devdeck@localhost"
+fi
+git config --global init.defaultBranch main
+
+# Long-term memory
+if [ ! -d ~/knowledge ]; then
+  cp -r /opt/devdeck/skel/knowledge ~/knowledge
+  git -C ~/knowledge init -q -b main && git -C ~/knowledge add -A && git -C ~/knowledge commit -qm "knowledge: start" || true
+fi
+if has basic-memory && ! jq -e '.projects.knowledge' ~/.basic-memory/config.json >/dev/null 2>&1; then
+  out=$(timeout 300 basic-memory project add knowledge "$HOME/knowledge" 2>&1 </dev/null) \
+    || echo "  could not register the knowledge project in basic-memory: ${out: -300}"
+fi
+
+# MCP servers (remove + add, so a re-run fixes a changed definition)
+if has claude; then
+  for s in context7 playwright basic-memory; do claude mcp remove -s user "$s" >/dev/null 2>&1; done
+  timeout 60 claude mcp add -s user -t http context7 https://mcp.context7.com/mcp </dev/null >/dev/null
+  timeout 60 claude mcp add -s user playwright -- "${PLAYWRIGHT[@]}" </dev/null >/dev/null
+  timeout 60 claude mcp add -s user -t http basic-memory "$MEMORY_URL" </dev/null >/dev/null
+  # Hooks and the one-time "bypass permissions" warning (devdeck runs each AI in its own sandboxed container)
+  settings=~/.claude/settings.json
+  [ -s "$settings" ] || echo '{}' > "$settings"
+  jq '.skipDangerousModePermissionPrompt = true
+      | .hooks.Stop = [{"hooks": [{"type": "command", "command": "/opt/devdeck/bin/agent-notify claude stop"}]}]
+      | .hooks.Notification = [{"hooks": [{"type": "command", "command": "/opt/devdeck/bin/agent-notify claude notification"}]}]' \
+    "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
+  echo "  Claude Code: done"
+fi
+
+if has codex; then
+  # Written directly: `codex mcp add --url` may start an OAuth login and wait for a browser forever
+  codex-mcp url context7 https://mcp.context7.com/mcp
+  codex-mcp cmd playwright -- "${PLAYWRIGHT[@]}"
+  codex-mcp url basic-memory "$MEMORY_URL"
+  config=~/.codex/config.toml
+  touch "$config"
+  if ! grep -q '^notify *=' "$config"; then
+    # notify must be a top-level key, so it goes before the first table
+    { echo 'notify = ["/opt/devdeck/bin/agent-notify", "codex"]'; cat "$config"; } > "$config.tmp" && mv "$config.tmp" "$config"
+  fi
+  echo "  Codex: done"
+fi
+
+if has agy; then
+  for s in context7 playwright basic-memory; do agy mcp remove "$s" >/dev/null 2>&1; done
+  timeout 60 agy mcp add context7 https://mcp.context7.com/mcp </dev/null >/dev/null
+  timeout 60 agy mcp add playwright "${PLAYWRIGHT[@]}" </dev/null >/dev/null
+  timeout 60 agy mcp add basic-memory "$MEMORY_URL" </dev/null >/dev/null
+  echo "  Antigravity: done"
+fi
+exit 0
