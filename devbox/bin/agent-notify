@@ -4,11 +4,16 @@
 #   Claude Code hooks: agent-notify claude stop|notification   (event JSON on stdin)
 #   Codex notify:      agent-notify codex '<event JSON>'
 #   Antigravity:       agent-notify agy                        (event JSON on stdin, if its hooks are set up)
+#   opencode plugin:   agent-notify opencode idle|input <dir> [session title]
 # Never fails the caller.
 export PATH="/opt/devdeck/bin:$PATH"
 tool=${1:-agent}
 
-if [ "$tool" = codex ]; then
+if [ "$tool" = opencode ]; then
+  cwd=${3:-$PWD} label=opencode
+  if [ "${2:-idle}" = input ]; then priority=high body="Waiting for your input"
+  else priority=default body=${4:-}; fi
+elif [ "$tool" = codex ]; then
   json=${2:-}
   [ "$(jq -r '.type // empty' <<<"$json" 2>/dev/null)" = agent-turn-complete ] || exit 0
   cwd=$(jq -r '.cwd // empty' <<<"$json"); [ -n "$cwd" ] || cwd=$PWD

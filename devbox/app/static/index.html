@@ -47,7 +47,13 @@
         <label class="choice"><input type="radio" name="agent" value="claude" checked><span>Claude Code</span></label>
         <label class="choice"><input type="radio" name="agent" value="codex"><span>Codex</span></label>
         <label class="choice"><input type="radio" name="agent" value="agy"><span>Antigravity</span></label>
+        <label class="choice"><input type="radio" name="agent" value="opencode"><span>opencode</span></label>
       </fieldset>
+      <div id="model-row" hidden>
+        <label for="new-model" data-i18n="model"></label>
+        <select id="new-model" name="model"></select>
+        <p id="model-note" class="note" hidden></p>
+      </div>
       <button class="primary" type="submit" data-i18n="create_open"></button>
     </form>
     <section id="projects-section">
@@ -88,6 +94,7 @@
         <button class="primary" value="claude">Claude Code</button>
         <button class="primary" value="codex">Codex</button>
         <button class="primary" value="agy">Antigravity</button>
+        <button class="primary" value="opencode">opencode</button>
         <button value="" data-i18n="cancel"></button>
       </div>
     </form>

@@ -4,7 +4,8 @@
 #   devdeck-ts  Tailscale machine "devdeck": https://devdeck.<tailnet>.ts.net -> the devdeck web app
 #   devbox      the sandbox the AI CLIs run in (shares devdeck-ts's network; no docker.sock, no ports)
 #   admin-ts    Tailscale machine "devdeck-admin": the owner's admin page
-#   deployer    builds and runs apps on Docker (holds docker.sock, so devbox never gets it)
+#   deployer    builds and runs apps on Docker (holds docker.sock, so devbox never gets it), and relays
+#               opencode's AI requests with the API keys set in the admin page (they never enter devbox)
 #
 # host/firewall.sh keeps every devdeck-* bridge (devbox, builds, apps) on the internet only.
 name: devdeck
@@ -69,6 +70,9 @@ services:
     networks:
       admin:
         ipv4_address: ${ADMIN_IP:-10.89.1.2}
+    # The AI relay in the deployer can use a model server running on this server itself (e.g. Ollama on its GPU)
+    extra_hosts:
+      - host.docker.internal:host-gateway
     ports:
       # The deployer API, published only on the devbox network's gateway address
       - ${BOX_GATEWAY:-10.89.0.1}:8095:8095

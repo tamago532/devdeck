@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const PHONE = matchMedia('(hover: none) and (pointer: coarse)').matches
   || (navigator.maxTouchPoints > 0 && window.innerWidth < 768);
 const isPhone = () => PHONE;
-const AGENT_LABEL = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
+const AGENT_LABEL = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'opencode' };
 // Mac Chrome ignores ui-monospace and often lacks its default fixed-width font, so name Menlo/Monaco too.
 const FONT = 'ui-monospace, Menlo, Monaco, "Cascadia Mono", Consolas, "Noto Sans Mono CJK JP", "Noto Sans Mono CJK SC", "Hiragino Sans", "PingFang SC", "Noto Color Emoji", monospace';
 const TAB_KEY = 'devdeck.tabs';
@@ -791,13 +791,57 @@ function setupAttachments() {
   }, true);
 }
 
+const MODEL_KEY = 'devdeck.opencode-model';
+
+async function loadModels() {
+  // Refreshed each time opencode is picked: a connection added in the admin page, or a model server that was
+  // just started, shows up then.
+  const select = $('new-model');
+  const note = $('model-note');
+  const previous = select.value || localStorage.getItem(MODEL_KEY);
+  select.replaceChildren(new Option(t('model_loading'), ''));
+  note.hidden = true;
+  let models = [];
+  try {
+    const body = await api('/api/opencode/models');
+    models = body.models;
+    if (!body.installed) note.textContent = t('agents_missing', { names: 'opencode' });
+    else if (!models.length) note.textContent = t('model_none');
+    note.hidden = models.length > 0;
+  } catch (err) {
+    toast(err.message);
+  }
+  select.replaceChildren();
+  const groups = new Map();
+  for (const id of models) {
+    const provider = id.split('/')[0];
+    if (!groups.has(provider)) {
+      groups.set(provider, document.createElement('optgroup'));
+      groups.get(provider).label = provider;
+      select.append(groups.get(provider));
+    }
+    groups.get(provider).append(new Option(id.slice(provider.length + 1), id));
+  }
+  if (models.includes(previous)) select.value = previous;
+}
+
 function setupHome() {
-  $('create').addEventListener('submit', async (e) => {
+  const form = $('create');
+  const syncModelRow = () => {
+    const show = form.elements.agent.value === 'opencode';
+    $('model-row').hidden = !show;
+    if (show) loadModels();
+  };
+  for (const radio of form.elements.agent) radio.addEventListener('change', syncModelRow);
+  syncModelRow();
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const form = e.target;
     const name = form.elements.name.value.trim();
+    const agent = form.elements.agent.value;
+    const model = agent === 'opencode' ? form.elements.model.value : undefined;
+    if (model) localStorage.setItem(MODEL_KEY, model);
     try {
-      const { warning } = await post('/api/projects', { name, agent: form.elements.agent.value, lang: currentLang() });
+      const { warning } = await post('/api/projects', { name, agent, model, lang: currentLang() });
       if (warning) toast(t(`warn_${warning}`));
       form.elements.name.value = '';
       location.hash = projectHash(name);

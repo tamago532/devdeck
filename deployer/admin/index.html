@@ -55,6 +55,37 @@
     </section>
 
     <section>
+      <h2 data-i18n="ai"></h2>
+      <p class="muted" data-i18n="ai_hint"></p>
+      <ul id="ai-list" class="list"></ul>
+      <p id="ai-empty" class="muted" data-i18n="ai_empty" hidden></p>
+      <form id="ai-form" autocomplete="off">
+        <h3 id="ai-form-title" data-i18n="ai_add"></h3>
+        <label for="ai-type" data-i18n="ai_type"></label>
+        <select id="ai-type">
+          <option value="deepseek">DeepSeek</option>
+          <option value="openai">OpenAI</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="ollama">Ollama</option>
+          <option value="custom" data-i18n="ai_custom"></option>
+        </select>
+        <p class="muted" id="ai-type-hint"></p>
+        <label for="ai-name" data-i18n="ai_name"></label>
+        <input id="ai-name" required spellcheck="false" autocapitalize="off" maxlength="32">
+        <label for="ai-url" data-i18n="ai_url"></label>
+        <input id="ai-url" spellcheck="false" autocapitalize="off">
+        <label for="ai-key" id="ai-key-label" data-i18n="ai_key"></label>
+        <input id="ai-key" type="password" spellcheck="false" autocomplete="new-password">
+        <label for="ai-context" data-i18n="ai_context"></label>
+        <input id="ai-context" type="number" min="2048" step="1024" inputmode="numeric">
+        <div class="row">
+          <button class="primary" type="submit" data-i18n="save"></button>
+          <button id="ai-cancel" type="button" data-i18n="cancel" hidden></button>
+        </div>
+      </form>
+    </section>
+
+    <section>
       <h2 data-i18n="devices"></h2>
       <p class="muted" data-i18n="devices_hint"></p>
       <ul id="devices" class="list"></ul>

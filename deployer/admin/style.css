@@ -56,8 +56,10 @@ input, select {
 }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-#notify-form { display: flex; flex-direction: column; gap: 6px; }
-#notify-form .row { margin-top: 6px; }
+#notify-form, #ai-form { display: flex; flex-direction: column; gap: 6px; }
+#notify-form .row, #ai-form .row { margin-top: 6px; }
+#ai-form { margin-top: 12px; }
+#ai-form .muted { margin: 0; }
 #device-form { margin-top: 12px; }
 #device-form input { flex: 1; min-width: 140px; }
 

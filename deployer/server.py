@@ -18,6 +18,8 @@ API for devbox (http://<box gateway>:8095, Authorization: Bearer $DEPLOY_TOKEN):
   POST /apps/<name>/stop | /start | /remove
   POST /artifacts              {"project", "path"}: copy a finished build to data/builds/<project>/ (write-only)
   POST /notify                 {"title", "body", "project", "priority"}: forwarded to ntfy / Discord
+  GET  /ai                     AI upstreams set in the admin page (names and kinds only, no keys)
+  GET|POST /ai/<name>/v1/...   relayed to that upstream with its API key (opencode's providers point here)
 
 Admin page: abstract unix socket @devdeck-admin, published only by the admin Tailscale sidecar's
 `tailscale serve`, and only for devices on the owner's allowed-devices list (see admin_guard).
@@ -702,6 +704,149 @@ def tailnet_devices():
     return items
 
 
+# ---------------------------------------------------------------- AI relay (opencode -> API services / local models)
+#
+# opencode in devbox talks to <deployer>/ai/<name>/v1/... with DEPLOYER_TOKEN; the relay swaps in the real API key,
+# so keys never enter devbox. Upstreams are set in the admin page. Tailnet hosts (*.ts.net, 100.64.0.0/10) are
+# reached through the admin sidecar's proxy; LAN and the server itself (host.docker.internal) directly.
+
+AI_FILE = os.path.join(CONFIG, "ai.json")
+AI_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+AI_PATH_RE = re.compile(r"^(v1/[A-Za-z0-9._~/:-]*|api/(?:tags|show|version))$")
+AI_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]+(/[A-Za-z0-9._~/-]*)?$")
+AI_TYPES = {  # type -> default URL; key: True = required, False = not used, None = optional
+    "deepseek": ("https://api.deepseek.com", True),
+    "openai": ("https://api.openai.com", True),
+    "openrouter": ("https://openrouter.ai/api", True),
+    "ollama": ("", False),
+    "custom": ("", None),  # any OpenAI-compatible server: llama.cpp, Strata, vLLM, LM Studio, a Colab notebook...
+}
+AI_FORWARD = {"content-type", "accept", "accept-encoding", "user-agent", "openai-beta", "x-stainless-retry-count",
+              "http-referer", "x-title"}
+AI_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
+          "transfer-encoding", "upgrade", "set-cookie", "content-length"}
+AI_MAX_BODY = 64 * 1024 * 1024
+AI_TIMEOUT = 900  # a local model can think for a long time before the first byte
+AI_CONNECT_TIMEOUT = 10
+ai_guard = threading.Lock()
+
+
+def ai_config():
+    cfg = read_json(AI_FILE, {})
+    ups = cfg.get("upstreams") if isinstance(cfg, dict) else None
+    return ups if isinstance(ups, dict) else {}
+
+
+def ai_view():
+    return [{"name": name, "type": u.get("type", "custom"), "url": u.get("url", ""), "key": mask(u.get("key", "")),
+             "context": u.get("context")} for name, u in sorted(ai_config().items())]
+
+
+def ai_devbox_view():
+    """What devbox may know: names, kinds and context sizes, no keys or addresses."""
+    return {"upstreams": [{"name": name, "type": u.get("type", "custom"), "context": u.get("context")}
+                          for name, u in sorted(ai_config().items())]}
+
+
+def save_ai(body):
+    name = str(body.get("name", "")).strip().lower()
+    kind = str(body.get("type", ""))
+    if not AI_NAME_RE.match(name):
+        raise DeployError("ai_name")
+    if kind not in AI_TYPES:
+        raise DeployError("ai_type")
+    default_url, needs_key = AI_TYPES[kind]
+    url = (str(body.get("url") or "").strip() or default_url).rstrip("/")
+    if url.endswith("/v1"):
+        url = url[:-3]  # the relay adds v1/... itself
+    if not AI_URL_RE.match(url):
+        raise DeployError("ai_url")
+    context = body.get("context")
+    if context in (None, ""):
+        context = None
+    else:
+        try:
+            context = int(context)
+        except (TypeError, ValueError):
+            raise DeployError("ai_context")
+        if not 2048 <= context <= 10_000_000:
+            raise DeployError("ai_context")
+    with ai_guard:
+        cfg = {"upstreams": ai_config()}
+        old = cfg["upstreams"].get(name, {})
+        key = old.get("key", "") if body.get("key") is None else str(body["key"]).strip()  # null keeps, "" clears
+        if needs_key is False:
+            key = ""
+        if needs_key and not key:
+            raise DeployError("ai_key")
+        cfg["upstreams"][name] = {"type": kind, "url": url, "key": key, "context": context}
+        write_private(AI_FILE, json.dumps(cfg, indent=2))
+    return ai_view()
+
+
+def delete_ai(name):
+    with ai_guard:
+        cfg = {"upstreams": ai_config()}
+        cfg["upstreams"].pop(name, None)
+        write_private(AI_FILE, json.dumps(cfg, indent=2))
+    return ai_view()
+
+
+def on_tailnet(host):
+    if host.endswith(".ts.net"):
+        return True
+    try:
+        import ipaddress
+        return ipaddress.ip_address(host) in ipaddress.ip_network("100.64.0.0/10")
+    except ValueError:
+        return False
+
+
+def ai_open(target, method, rest, query, headers, body):
+    """Sends one request upstream; returns the open connection and response."""
+    url = urlparse(target["url"])
+    https = url.scheme == "https"
+    host, port = url.hostname, url.port or (443 if https else 80)
+    path = f"{url.path.rstrip('/')}/{rest}" + (f"?{query}" if query else "")
+    send_headers = {k: v for k, v in headers.items() if k.lower() in AI_FORWARD}
+    if target.get("key"):
+        send_headers["Authorization"] = f"Bearer {target['key']}"
+    if on_tailnet(host):
+        proxy = urlparse(TS_PROXY)
+        if https:
+            conn = http.client.HTTPSConnection(proxy.hostname, proxy.port, timeout=AI_CONNECT_TIMEOUT)
+            conn.set_tunnel(host, port)
+        else:
+            conn = http.client.HTTPConnection(proxy.hostname, proxy.port, timeout=AI_CONNECT_TIMEOUT)
+            path = f"http://{host}:{port}{path}"  # absolute form: the proxy picks the tailnet host from it
+    else:
+        cls = http.client.HTTPSConnection if https else http.client.HTTPConnection
+        conn = cls(host, port, timeout=AI_CONNECT_TIMEOUT)
+    conn.connect()
+    conn.sock.settimeout(AI_TIMEOUT)
+    conn.request(method, path, body=body if method == "POST" else None, headers=send_headers)
+    return conn, conn.getresponse()
+
+
+def ai_test(name):
+    target = ai_config().get(name)
+    if not target:
+        raise DeployError("ai_unknown")
+    conn = None
+    try:
+        conn, res = ai_open(target, "GET", "v1/models", "", {"accept": "application/json"}, None)
+        data = res.read(4 * 1024 * 1024)
+        if res.status != 200:
+            return {"ok": False, "error": f"HTTP {res.status}: {data[:200].decode('utf-8', 'replace')}"}
+        models = (json.loads(data) or {}).get("data") or []
+        return {"ok": True, "models": len(models)}
+    except (OSError, ValueError, http.client.HTTPException) as err:
+        return {"ok": False, "error": f"{type(err).__name__}: {err}"[:300]}
+    finally:
+        if conn:
+            conn.close()
+
+
 # ---------------------------------------------------------------- devbox API
 
 class ApiHandler(BaseHTTPRequestHandler):
@@ -726,7 +871,11 @@ class ApiHandler(BaseHTTPRequestHandler):
         got = self.headers.get("Authorization", "")
         if not secrets.compare_digest(got.encode(), f"Bearer {TOKEN}".encode()):
             return self.send(401, {"error": "unauthorized"})
+        if url.path.startswith("/ai/"):
+            return self.ai_relay(method, url)
         try:
+            if method == "GET" and path == "/ai":
+                return self.send(200, ai_devbox_view())
             if method == "POST" and path == "/deploy":
                 return self.send(200, deploy(str(self.body().get("project", ""))))
             if method == "GET" and path == "/apps":
@@ -752,6 +901,49 @@ class ApiHandler(BaseHTTPRequestHandler):
             log("error:", repr(e))
             return self.send(500, {"error": "internal error, see ./devdeck.sh logs deployer on the server"})
 
+    def ai_relay(self, method, url):
+        started = time.time()
+        name, _, rest = url.path[len("/ai/"):].partition("/")
+        target = ai_config().get(name) if AI_NAME_RE.match(name) else None
+        if not target or not AI_PATH_RE.match(rest) or ".." in rest:
+            return self.send(404, {"error": {"message": f"unknown AI upstream or path: {name}/{rest}"}})
+        if self.headers.get("Transfer-Encoding"):
+            return self.send(411, {"error": {"message": "send a Content-Length"}})
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        if length > AI_MAX_BODY:
+            return self.send(413, {"error": {"message": "request too large"}})
+        body = self.rfile.read(length) if length else b""
+        conn = None
+        try:
+            try:
+                conn, res = ai_open(target, method, rest, url.query, self.headers, body)
+            except (OSError, http.client.HTTPException) as err:
+                log("ai", method, f"{name}/{rest}", "unreachable:", repr(err))
+                return self.send(502, {"error": {"message": f"cannot reach AI upstream '{name}': {type(err).__name__}",
+                                                 "type": "relay_error"}})
+            # HTTP/1.0 reply without Content-Length: the body streams until the connection closes
+            self.send_response(res.status, res.reason)
+            for k, v in res.getheaders():
+                if k.lower() not in AI_HOP:
+                    self.send_header(k, v)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            while True:
+                chunk = res.read1(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+            log("ai", method, f"{name}/{rest}", res.status, f"{time.time() - started:.1f}s")
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the client (opencode) went away, e.g. the user pressed Esc
+        except (OSError, http.client.HTTPException) as err:
+            log("ai", method, f"{name}/{rest}", "stream ended:", repr(err))
+        finally:
+            if conn:
+                conn.close()
+            self.close_connection = True
+
     def do_GET(self):
         self.handle_any("GET")
 
@@ -759,7 +951,8 @@ class ApiHandler(BaseHTTPRequestHandler):
         self.handle_any("POST")
 
     def log_message(self, fmt, *args):
-        log("api", fmt % args)
+        if " /ai/" not in (fmt % args):  # relay requests are logged by ai_relay, without the noise
+            log("api", fmt % args)
 
 
 # ---------------------------------------------------------------- admin page
@@ -811,7 +1004,7 @@ def save_notify(body):
 
 
 def admin_state():
-    return {"apps": list_apps(), "notify": notify_view(), "devices": read_devices(),
+    return {"apps": list_apps(), "notify": notify_view(), "ai": ai_view(), "devices": read_devices(),
             "tailnet_devices": tailnet_devices(), "devdeck_url": f"https://{DEVDECK_HOSTNAME}.{tailnet()}/",
             "data_dir": DATA}
 
@@ -882,6 +1075,17 @@ class AdminHandler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/notify/test":
                 results = notify(msg("test"), msg("test_body"), wait=True, click=admin_url())
                 return self.send(200, {"results": results})
+            if method == "POST" and path == "/api/ai":
+                body = self.body()
+                ai = save_ai(body)
+                log("ai upstream", body.get("name"), "saved by", login)
+                return self.send(200, {"ai": ai})
+            if method == "POST" and re.match(r"^/api/ai/[a-z0-9-]+/(delete|test)$", path):
+                name, action = path.split("/")[3:5]
+                if action == "test":
+                    return self.send(200, ai_test(name))
+                log("ai upstream", name, "deleted by", login)
+                return self.send(200, {"ai": delete_ai(name)})
             if method == "POST" and path == "/api/devices":
                 body = self.body()
                 ip, label = str(body.get("ip", "")).strip(), re.sub(r"[#\n\r]", " ", str(body.get("label", "")))[:60]

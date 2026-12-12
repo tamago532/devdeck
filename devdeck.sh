@@ -11,7 +11,7 @@
 #   logs [service]      follow logs (devbox, deployer, devdeck-ts, admin-ts)
 #   shell               open a shell in devbox as dev
 #   update              git pull, rebuild and restart
-#   upgrade-ai          reinstall the newest Claude Code, Codex and Antigravity CLI inside devbox
+#   upgrade-ai          reinstall the newest Claude Code, Codex, Antigravity CLI and opencode inside devbox
 set -euo pipefail
 cd "$(dirname "$0")"
 DEVICES=config/devbox/allowed-devices

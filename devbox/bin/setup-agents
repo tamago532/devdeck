@@ -1,6 +1,7 @@
 #!/bin/bash
 # devdeck - SPDX-License-Identifier: GPL-3.0-or-later
-# setup-agents: gives Claude Code, Codex and Antigravity the same rules, skills, MCP servers and notifications.
+# setup-agents: gives Claude Code, Codex, Antigravity and opencode the same rules, skills, MCP servers and
+# notifications (opencode: see opencode-setup).
 #   Rules:  ~/.agents/AGENTS.md  -> ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md (symlinks)
 #   Skills: ~/.agents/skills     -> ~/.claude/skills, ~/.gemini/config/skills (Codex reads ~/.agents/skills)
 #   MCP:    context7, playwright, basic-memory (the shared notes in ~/knowledge)
@@ -87,5 +88,11 @@ if has agy; then
   timeout 60 agy mcp add playwright "${PLAYWRIGHT[@]}" </dev/null >/dev/null
   timeout 60 agy mcp add basic-memory "$MEMORY_URL" </dev/null >/dev/null
   echo "  Antigravity: done"
+fi
+
+if has opencode; then
+  # Providers come from the admin page (through the deployer's AI relay); reads the rules from ~/.claude/CLAUDE.md
+  # and the skills from ~/.claude/skills, so only the providers, MCP servers and notifications are set here.
+  opencode-setup || echo "  opencode: could not be set up yet (see the message above); devdeck retries later"
 fi
 exit 0

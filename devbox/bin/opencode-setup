@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+# devdeck - SPDX-License-Identifier: GPL-3.0-or-later
+"""opencode-setup: points opencode at the AI connections set in the admin page.
+
+Every provider goes through the deployer's AI relay (<DEPLOYER_URL>/ai/<name>/v1), which adds the API key, so no
+key is ever stored in devbox; opencode only holds DEPLOYER_TOKEN, which devbox has anyway.
+
+Writes the devdeck-managed parts of ~/.config/opencode/opencode.json (providers, the provider policy, MCP servers)
+and keeps anything else you put there. Also installs the notification plugin and sets up opencode's background
+service. Run by setup-agents, and by devdeck before it lists models (a connection added in the admin page shows
+up then). Safe to re-run.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG = HOME / ".config/opencode/opencode.json"
+PLUGIN_SRC = Path("/opt/devdeck/skel/opencode/devdeck-notify.ts")
+PLUGIN = HOME / ".config/opencode/plugins/devdeck-notify.ts"
+STATE = HOME / ".local/share/devdeck/opencode-service"
+MANAGED = HOME / ".local/share/devdeck/opencode-providers.json"  # providers this script wrote
+DEPLOYER = os.environ.get("DEPLOYER_URL", "").rstrip("/")
+TOKEN = os.environ.get("DEPLOYER_TOKEN", "")
+OPENCODE = shutil.which("opencode") or str(HOME / ".local/bin/opencode")
+# Same address rules as setup-agents: 127.0.0.2, never 127.0.0.1 (userspace Tailscale hands tailnet
+# connections to 127.0.0.1, which would put these on the tailnet without a login).
+MEMORY_URL = "http://127.0.0.2:8765/mcp"
+SERVICE = {"hostname": "127.0.0.2", "port": "4096"}
+# Known to opencode's model catalog: when the connection keeps this name, opencode knows its models and limits.
+CATALOG = {"deepseek": "DeepSeek", "openai": "OpenAI", "openrouter": "OpenRouter", "ollama": "Ollama"}
+COMPATIBLE = "@opencode/ai/providers/openai-compatible"
+
+
+def get(path, timeout=15):
+    req = urllib.request.Request(f"{DEPLOYER}{path}", headers={"Authorization": f"Bearer {TOKEN}"})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return json.loads(res.read())
+
+
+def model_ids(name):
+    """Model ids the upstream offers right now, or None if it can't be reached (a PC that is off, Colab...)."""
+    try:
+        data = get(f"/ai/{name}/v1/models").get("data") or []
+        return sorted({m["id"] for m in data if isinstance(m, dict) and m.get("id")})
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+
+
+def provider(up, old):
+    name, kind, context = up["name"], up.get("type", "custom"), up.get("context")
+    entry = {"name": CATALOG.get(kind, name) if name == kind else name,
+             "settings": {"baseURL": f"{DEPLOYER}/ai/{name}/v1", "apiKey": TOKEN}}
+    catalog = name == kind and kind in CATALOG
+    if not catalog:
+        entry["package"] = COMPATIBLE
+    # Models: the catalog lists them for the cloud services. Local servers are asked; if one is off right now,
+    # keep the list from last time so projects that use it still open.
+    if not catalog or kind == "ollama":
+        ids = model_ids(name)
+        if ids is None:
+            ids = sorted((old.get("models") or {}).keys())
+        limit = {"context": context, "output": min(16384, max(1024, context // 4))} if context else None
+        entry["models"] = {i: ({"limit": limit} if limit else {}) for i in ids}
+    return entry
+
+
+def main():
+    quiet = "--quiet" in sys.argv
+    if not (DEPLOYER and TOKEN):
+        print("opencode-setup: DEPLOYER_URL / DEPLOYER_TOKEN are not set", file=sys.stderr)
+        return 1
+    try:
+        upstreams = get("/ai").get("upstreams") or []
+    except (OSError, ValueError, urllib.error.URLError) as err:
+        print(f"opencode-setup: could not ask the deployer for the AI connections: {err}", file=sys.stderr)
+        return 1
+
+    try:
+        cfg = json.loads(CONFIG.read_text())
+    except (OSError, ValueError):
+        cfg = {}
+    old_providers = cfg.get("providers") or {}
+    try:
+        managed = set(json.loads(MANAGED.read_text()))
+    except (OSError, ValueError):
+        managed = set()
+    providers = {k: v for k, v in old_providers.items() if k not in managed}  # yours stay
+    for up in upstreams:
+        providers[up["name"]] = provider(up, old_providers.get(up["name"]) or {})
+    cfg["providers"] = providers
+    # Only these providers: opencode's own free cloud models would send your code somewhere you didn't choose
+    policies = [p for p in cfg.get("policies") or [] if p.get("action") != "provider.use"]
+    policies.append({"action": "provider.use", "resource": "*", "effect": "deny"})
+    policies += [{"action": "provider.use", "resource": name, "effect": "allow"} for name in providers]
+    cfg["policies"] = policies
+    servers = cfg.setdefault("mcp", {}).setdefault("servers", {})
+    servers["basic-memory"] = {"type": "remote", "url": MEMORY_URL, "oauth": False}
+    servers["context7"] = {"type": "remote", "url": "https://mcp.context7.com/mcp", "oauth": False}
+    servers["playwright"] = {"type": "local", "command": ["npx", "-y", "@playwright/mcp@0.0.83", "--headless",
+                                                         "--browser", "chromium", "--isolated"]}
+    cfg.setdefault("$schema", "https://opencode.ai/config.json")
+
+    text = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
+    changed = not CONFIG.exists() or CONFIG.read_text() != text
+    if changed:
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        tmp = CONFIG.with_suffix(".tmp")
+        tmp.write_text(text)
+        tmp.chmod(0o600)  # holds DEPLOYER_TOKEN
+        tmp.replace(CONFIG)
+
+    MANAGED.parent.mkdir(parents=True, exist_ok=True)
+    MANAGED.write_text(json.dumps([u["name"] for u in upstreams]))
+
+    if PLUGIN_SRC.exists() and (not PLUGIN.exists() or PLUGIN.read_bytes() != PLUGIN_SRC.read_bytes()):
+        PLUGIN.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(PLUGIN_SRC, PLUGIN)
+        changed = True
+
+    # The background service every opencode window shares. Once: these are kept in opencode's own state.
+    if not STATE.exists():
+        run = lambda *a: subprocess.run([OPENCODE, "service", "set", *a], capture_output=True, timeout=60)
+        for key, value in SERVICE.items():
+            run(key, value)
+        run("env", "OPENCODE_DISABLE_FREE_MODELS", "1")
+        subprocess.run([OPENCODE, "service", "restart"], capture_output=True, timeout=60)
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text("hostname 127.0.0.2, port 4096, free models off\n")
+    elif changed:
+        subprocess.run([OPENCODE, "reload"], capture_output=True, timeout=60)
+
+    if not quiet:
+        names = ", ".join(u["name"] for u in upstreams) or "none yet (add them in the admin page)"
+        print(f"  opencode: done (AI connections: {names})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

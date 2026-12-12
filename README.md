@@ -2,7 +2,7 @@
 
 **English** | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-Browser tabs for AI coding CLIs (Claude Code, Codex, Antigravity CLI) running on your own Linux server.
+Browser tabs for AI coding CLIs (Claude Code, Codex, Antigravity CLI, opencode) running on your own Linux server.
 Open a project from your phone or PC, talk to the AI, close the tab: the AI keeps working on the server, and
 your phone gets a notification when it finishes or needs you.
 
@@ -13,7 +13,7 @@ so their updates don't break it.
 
 - **Projects as tabs**: create, open, stop and delete projects; one project = one tab = one AI.
   Works on a phone (input box, special keys, swipe to scroll) and on a PC (several tabs, Ctrl+V images).
-- **Three AI tools**: Claude Code, Codex and Antigravity CLI, installed for you and sharing the same rules
+- **Four AI tools**: Claude Code, Codex, Antigravity CLI and opencode, installed for you and sharing the same rules
   (`~/.agents/AGENTS.md`), skills and MCP servers (Context7, Playwright, basic-memory).
 - **Images and text**: attach screenshots to the AI; view the screen as plain text to copy it or open URLs.
 - **GitHub backup**: each project gets a private repository and every commit is pushed automatically.
@@ -21,6 +21,8 @@ so their updates don't break it.
   (`https://<app>.<tailnet>.ts.net`). Public internet access (Funnel) only after you approve it.
 - **Long-term memory**: `~/knowledge`, Markdown notes (Obsidian format) that every AI reads and writes,
   so new projects learn from old ones.
+- **Your own models**: opencode can use DeepSeek, OpenAI, OpenRouter, Ollama on your PC, Google Colab or any
+  OpenAI-compatible server. API keys are set in the admin page and stay out of devbox.
 - **Notifications**: ntfy and/or Discord, set up in the admin page.
 - **Languages**: English, 日本語, 简体中文.
 
@@ -34,8 +36,8 @@ devdeck gives AIs a shell with "skip permissions" turned on, so it is built arou
   other containers or other tailnet machines** (`host/firewall.sh`). It has no Docker access.
 - **Deploying goes through a separate service** that writes the Docker setup itself: a project can't ask for
   privileged mode, host folders or Docker access. Apps and image builds get the same internet-only network.
-- **Secrets stay out of reach of the AIs**: your Tailscale key, notification URLs and app secrets are kept
-  outside devbox.
+- **Secrets stay out of reach of the AIs**: your Tailscale key, notification URLs, opencode's API keys and app
+  secrets are kept outside devbox.
 
 Still, treat it like giving someone a shell on a sandboxed machine: the AIs can use whatever accounts you log
 in to inside devbox (GitHub, the AI services) and anything on the internet.
@@ -47,7 +49,8 @@ in to inside devbox (GitHub, the AI services) and anything on the internet.
 - **iptables** on the host (Ubuntu, Debian, Fedora... all have it) and sudo for the one-time firewall install.
 - A **Tailscale** account (the free plan is fine) and Tailscale on the devices you'll use devdeck from.
   The server itself doesn't need Tailscale installed.
-- Accounts for the AI tools you want: Claude (Pro/Max or API), ChatGPT (for Codex), Google (Antigravity).
+- Accounts for the AI tools you want: Claude (Pro/Max or API), ChatGPT (for Codex), Google (Antigravity), and for
+  opencode an API key (DeepSeek, OpenAI, OpenRouter...) or a model server of your own.
 - A **GitHub** account: every project is backed up to a private repository, so devdeck needs `gh auth login`.
 - Optional: ntfy or Discord (notifications).
 
@@ -129,11 +132,62 @@ the same topic in the ntfy app) and/or a **Discord webhook** (channel settings �
 press **Send a test**. The AIs notify you when they finish or wait for input; deploys, approvals and builds
 are notified too. Tapping a notification opens that project.
 
+### 8. opencode with your own models (optional)
+
+[opencode](https://opencode.ai) is a fourth AI tool that can use models you choose: an API such as DeepSeek,
+OpenAI or OpenRouter, or a model running on your own hardware (Ollama, llama.cpp, LM Studio...).
+
+> **Not tested yet.** This part of the public kit was written but has not been run as a whole: the admin page
+> section, the relay in the deployer, `opencode-setup`, the model picker and the Colab notebook. In particular,
+> **a model running on the devdeck server itself** (Ollama on the server's GPU, through
+> `host.docker.internal`) and the **OpenAI and OpenRouter** presets have never been tried. The same design works
+> in the author's own setup with DeepSeek, Ollama on another PC and Colab. Please open an issue if something fails.
+
+1. In the admin page, **AI for opencode → Add a connection**: pick a kind, enter the API key (hidden), save.
+   The page tests the connection right away. Keys are stored in `config/ai.json` on the server and never enter
+   devbox: opencode talks to the deployer (`$DEPLOYER_URL/ai/<name>/v1`), which adds the key and forwards the
+   request.
+2. On the home page, choose **opencode**. A **Model** list appears with the models of every connection; pick
+   one and create the project. Inside opencode, `/models` switches models later.
+
+**Ollama on a PC of yours**
+
+- On that PC, set the environment variables `OLLAMA_HOST=0.0.0.0` (listen on the network, not only on the PC)
+  and `OLLAMA_CONTEXT_LENGTH=32768` or more (opencode's first prompt alone is about 18,000 tokens; Ollama's
+  default is too small), then restart Ollama. On Windows, allow `ollama.exe` in the firewall for private networks.
+- The URL is `http://<pc>.<your-tailnet>.ts.net:11434` if the PC is on your tailnet, or `http://<lan-ip>:11434`.
+  Enter the same context size in the admin page.
+- Your tailnet policy must let the **devdeck-admin** machine reach that PC (the default policy allows everything;
+  with your own rules, allow it to port 11434).
+- devdeck's firewall keeps devbox off your network, but the deployer (which has no AI running in it) may reach
+  it; that is how the relay gets there.
+
+**A model on the devdeck server itself**: run Ollama (or another server) on the host so that it listens on the
+Docker bridge (e.g. `OLLAMA_HOST=0.0.0.0`; don't open that port to the internet), and use
+`http://host.docker.internal:11434`. Untested, see above.
+
+**Google Colab** (a Colab GPU instead of your own; the L4 it needs requires a paid plan or compute units): [`colab/inkling2mini_colab.ipynb`](colab/inkling2mini_colab.ipynb)
+runs Inkling 2 Mini with llama.cpp on an L4 GPU and joins your tailnet as `colab-inkling`.
+
+1. In the Tailscale access controls, add `"tag:colab": ["autogroup:admin"]` to `tagOwners`. If your policy lets
+   every device reach every other one, restrict it so `tag:colab` can't start connections (it only has to be
+   reached).
+2. Generate an auth key that is **Reusable** and **Ephemeral** with the tag `tag:colab`. In Colab, add it as the
+   secret `TS_AUTHKEY` (key icon on the left) and give the notebook access.
+3. In the admin page, add a connection of kind **Other (OpenAI-compatible)**, name `colab`, URL
+   `http://colab-inkling.<your-tailnet>.ts.net:8088`, context `131072`.
+4. Each time: open the notebook in Colab, choose an **L4** runtime, run the cells up to 4.5 (the first build
+   takes 10–20 minutes), then pick `colab/inkling-2-mini` in devdeck. Run cell 7 and delete the runtime when done.
+
+Colab disconnects runtimes that sit idle or run too long (how long depends on your plan), and an L4 uses compute
+units while it is on. opencode just shows connection errors then: start the notebook again and continue the
+session.
+
 ## Everyday use
 
 | | |
 |---|---|
-| New project | Home page → name, AI → **Create and open** |
+| New project | Home page → name, AI (opencode: also the model) → **Create and open** |
 | Talk to the AI | type in the terminal (PC) or the input box (phone) |
 | Attach an image | **Image** button, Ctrl+V or drag and drop (PC) |
 | Copy text / open a URL | **Text** shows the screen as plain text |
@@ -166,6 +220,7 @@ yourself and your rules; add Agent Skills to `~/.agents/skills/`.
 ```text
 .env                 settings and your Tailscale key (keep it private)
 config/notify.json   notification settings (written by the admin page)
+config/ai.json       opencode's AI connections and their API keys (written by the admin page)
 config/devbox/allowed-devices
 data/home/           devbox's home folder: projects, knowledge, AI logins and settings
 data/apps/<app>/     generated stacks of deployed apps, their data/ and secrets.env
@@ -186,6 +241,10 @@ Back up `data/` (at least `data/home/knowledge`, `data/apps/*/data` and your pro
   in `.env` and run `./devdeck.sh up`.
 - **Networks clash with your LAN**: change the subnets in `.env`, then `sudo ./host/firewall.sh install` and
   `./devdeck.sh up` again.
+- **opencode shows no models**: add a connection in the admin page and press **Test** there. For Ollama, check
+  `OLLAMA_HOST` and the firewall on that PC. Then choose opencode again on the home page (the list is refreshed).
+- **opencode stops with "Response still truncated" or a context error**: the context size in the admin page is
+  bigger than what the model server really uses. Set both to the same value, then start a new session.
 - **After removing an app**, delete its machine in the Tailscale admin console if you no longer need it.
 
 ## License

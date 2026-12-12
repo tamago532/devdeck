@@ -10,6 +10,20 @@ const STRINGS = {
     discord_webhook: 'Discord webhook URL', notify_lang: 'Language of server notifications',
     secret_fields_hint: 'Saved tokens and webhooks are not shown again. Leave a field empty to keep the saved value.',
     save: 'Save', send_test: 'Send a test', clear_token: 'Remove ntfy token', clear_discord: 'Remove Discord webhook',
+    ai: 'AI for opencode', ai_hint: 'API services and model servers that opencode in devdeck can use. Keys stay here on the server: devbox only reaches them through the deployer, which adds the key.',
+    ai_empty: 'Nothing added yet.', ai_add: 'Add a connection', ai_edit: 'Edit {name}', ai_type: 'Kind', ai_custom: 'Other (OpenAI-compatible)',
+    ai_name: 'Name (lowercase letters, digits, -; shown in opencode)', ai_url: 'URL', ai_key: 'API key', ai_key_optional: 'API key (only if the server needs one)',
+    ai_context: 'Context size in tokens (local models: the size the server is set to; empty = let opencode decide)',
+    ai_hint_deepseek: 'Make a key at platform.deepseek.com. The URL can stay empty.',
+    ai_hint_openai: 'Make a key at platform.openai.com. The URL can stay empty.',
+    ai_hint_openrouter: 'Make a key at openrouter.ai. One key gives many models. The URL can stay empty.',
+    ai_hint_ollama: 'Ollama on a PC in your tailnet (http://<pc>.<tailnet>.ts.net:11434), on your LAN (http://192.168.x.x:11434) or on this server (http://host.docker.internal:11434). On that machine set OLLAMA_HOST=0.0.0.0 and OLLAMA_CONTEXT_LENGTH (opencode needs at least 32768), and enter the same number below.',
+    ai_hint_custom: 'Any OpenAI-compatible server: llama.cpp, vLLM, LM Studio, Strata, the Colab notebook in colab/ of the devdeck repository. Enter the URL without /v1.',
+    test: 'Test', edit: 'Edit', ai_test_ok: '{name}: OK ({n} models)', ai_test_fail: '{name}: {error}',
+    ai_delete_confirm: 'Remove {name}? Its API key is deleted from the server.', key_saved: 'key saved', no_key: 'no key',
+    err_ai_name: 'Name: lowercase letters, digits and - only (up to 32)', err_ai_type: 'Choose a kind',
+    err_ai_url: 'The URL must look like http(s)://host:port', err_ai_key: 'This service needs an API key',
+    err_ai_context: 'Context size: a number of tokens (2048 or more)', err_ai_unknown: 'No such connection',
     devices: 'Allowed devices',
     devices_hint: 'Only these tailnet devices can open devdeck and this page. devbox can read this list but not change it.',
     tailnet_devices: 'Your tailnet devices', ip: 'Tailnet IP', label: 'Name (optional)', allow: 'Allow',
@@ -35,6 +49,20 @@ const STRINGS = {
     discord_webhook: 'Discord の Webhook URL', notify_lang: 'サーバーからの通知の言語',
     secret_fields_hint: '保存したトークンと Webhook は再表示しません。空のままにすると保存済みの値を使い続けます。',
     save: '保存', send_test: 'テスト送信', clear_token: 'ntfy トークンを削除', clear_discord: 'Discord Webhook を削除',
+    ai: 'opencode の AI', ai_hint: 'devdeck の opencode が使える API サービスやモデルサーバーです。キーはこのサーバーに保存され、devbox には渡りません (devbox は deployer を経由して使い、キーは deployer が付けます)。',
+    ai_empty: 'まだ何も追加されていません。', ai_add: '接続先を追加', ai_edit: '{name} を編集', ai_type: '種類', ai_custom: 'その他 (OpenAI 互換)',
+    ai_name: '名前 (小文字・数字・-。opencode に表示されます)', ai_url: 'URL', ai_key: 'API キー', ai_key_optional: 'API キー (サーバーが求める場合だけ)',
+    ai_context: '文脈長 (トークン数。ローカルモデルはサーバー側の設定と同じ値。空なら opencode に任せる)',
+    ai_hint_deepseek: 'platform.deepseek.com でキーを作ってください。URL は空のままで大丈夫です。',
+    ai_hint_openai: 'platform.openai.com でキーを作ってください。URL は空のままで大丈夫です。',
+    ai_hint_openrouter: 'openrouter.ai でキーを作ってください。1 つのキーで多くのモデルを使えます。URL は空のままで大丈夫です。',
+    ai_hint_ollama: 'tailnet 内の PC (http://<PC名>.<tailnet>.ts.net:11434)、LAN 内 (http://192.168.x.x:11434)、このサーバー自身 (http://host.docker.internal:11434) の Ollama を使えます。そのマシンで OLLAMA_HOST=0.0.0.0 と OLLAMA_CONTEXT_LENGTH (opencode には 32768 以上が必要) を設定し、下にも同じ数を入れてください。',
+    ai_hint_custom: 'OpenAI 互換のサーバーなら何でも使えます: llama.cpp、vLLM、LM Studio、Strata、devdeck リポジトリの colab/ にある Colab ノートブックなど。URL は /v1 を付けずに入れてください。',
+    test: 'テスト', edit: '編集', ai_test_ok: '{name}: OK (モデル {n} 個)', ai_test_fail: '{name}: {error}',
+    ai_delete_confirm: '{name} を削除しますか？ API キーもサーバーから消えます。', key_saved: 'キー保存済み', no_key: 'キーなし',
+    err_ai_name: '名前は小文字・数字・- だけにしてください (32 文字まで)', err_ai_type: '種類を選んでください',
+    err_ai_url: 'URL は http(s)://ホスト:ポート の形にしてください', err_ai_key: 'このサービスには API キーが必要です',
+    err_ai_context: '文脈長はトークン数 (2048 以上) で入れてください', err_ai_unknown: 'その接続先はありません',
     devices: '許可した端末',
     devices_hint: 'ここにある tailnet の端末だけが devdeck とこのページを開けます。devbox はこの一覧を読めますが、変更はできません。',
     tailnet_devices: 'あなたの tailnet の端末', ip: 'tailnet の IP', label: '名前 (任意)', allow: '許可',
@@ -60,6 +88,20 @@ const STRINGS = {
     discord_webhook: 'Discord Webhook URL', notify_lang: '服务器通知的语言',
     secret_fields_hint: '已保存的令牌和 Webhook 不会再次显示。留空则继续使用已保存的值。',
     save: '保存', send_test: '发送测试', clear_token: '删除 ntfy 令牌', clear_discord: '删除 Discord Webhook',
+    ai: 'opencode 的 AI', ai_hint: 'devdeck 中的 opencode 可以使用的 API 服务和模型服务器。密钥保存在本服务器上，不会进入 devbox（devbox 通过 deployer 使用，由 deployer 附加密钥）。',
+    ai_empty: '还没有添加任何连接。', ai_add: '添加连接', ai_edit: '编辑 {name}', ai_type: '类型', ai_custom: '其他（OpenAI 兼容）',
+    ai_name: '名称（小写字母、数字、-；显示在 opencode 中）', ai_url: 'URL', ai_key: 'API 密钥', ai_key_optional: 'API 密钥（仅当服务器需要时）',
+    ai_context: '上下文长度（token 数。本地模型请填服务器上设置的值；留空则由 opencode 决定）',
+    ai_hint_deepseek: '请在 platform.deepseek.com 创建密钥。URL 可以留空。',
+    ai_hint_openai: '请在 platform.openai.com 创建密钥。URL 可以留空。',
+    ai_hint_openrouter: '请在 openrouter.ai 创建密钥。一个密钥即可使用许多模型。URL 可以留空。',
+    ai_hint_ollama: '可以使用 tailnet 中电脑上的 Ollama（http://<电脑名>.<tailnet>.ts.net:11434）、局域网中的（http://192.168.x.x:11434）或本服务器上的（http://host.docker.internal:11434）。请在那台机器上设置 OLLAMA_HOST=0.0.0.0 和 OLLAMA_CONTEXT_LENGTH（opencode 至少需要 32768），并在下面填写相同的数字。',
+    ai_hint_custom: '任何 OpenAI 兼容的服务器都可以：llama.cpp、vLLM、LM Studio、Strata、devdeck 仓库 colab/ 中的 Colab 笔记本等。URL 不要带 /v1。',
+    test: '测试', edit: '编辑', ai_test_ok: '{name}：成功（{n} 个模型）', ai_test_fail: '{name}：{error}',
+    ai_delete_confirm: '要删除 {name} 吗？其 API 密钥也会从服务器删除。', key_saved: '已保存密钥', no_key: '无密钥',
+    err_ai_name: '名称只能包含小写字母、数字和 -（最多 32 个字符）', err_ai_type: '请选择类型',
+    err_ai_url: 'URL 必须是 http(s)://主机:端口 的形式', err_ai_key: '此服务需要 API 密钥',
+    err_ai_context: '上下文长度请填写 token 数（2048 以上）', err_ai_unknown: '没有这个连接',
     devices: '已允许的设备',
     devices_hint: '只有这里的 tailnet 设备可以打开 devdeck 和此页面。devbox 可以读取此列表，但不能修改。',
     tailnet_devices: '你的 tailnet 设备', ip: 'tailnet IP', label: '名称（可选）', allow: '允许',
@@ -199,11 +241,108 @@ function renderDevices() {
   $('builds-text').textContent = t('builds_text', { dir: state.data_dir });
 }
 
+const AI_DEFAULT_URL = { deepseek: 'https://api.deepseek.com', openai: 'https://api.openai.com', openrouter: 'https://openrouter.ai/api' };
+let aiEditing = null; // name of the connection being edited, or null when adding
+
+function renderAi() {
+  const list = state.ai || [];
+  $('ai-empty').hidden = list.length > 0;
+  $('ai-list').replaceChildren(...list.map((u) => el('li', {},
+    el('div', { className: 'info' },
+      el('div', { className: 'title' }, u.name, el('span', { className: 'badge', textContent: u.type })),
+      el('div', { className: 'meta', textContent: [u.url, u.key ? `${t('key_saved')} ${u.key}` : t('no_key'),
+        u.context ? `${u.context} tokens` : ''].filter(Boolean).join(' · ') })),
+    el('div', { className: 'actions' },
+      btn(t('test'), () => testAi(u.name)),
+      btn(t('edit'), () => editAi(u)),
+      btn(t('delete'), () => deleteAi(u.name), 'remove')))));
+}
+
+function syncAiForm(prefill = true) {
+  const type = $('ai-type').value;
+  $('ai-type-hint').textContent = t(`ai_hint_${type}`);
+  const keyless = type === 'ollama';
+  $('ai-key').hidden = keyless;
+  $('ai-key-label').hidden = keyless;
+  $('ai-key-label').textContent = t(type === 'custom' ? 'ai_key_optional' : 'ai_key');
+  $('ai-url').placeholder = AI_DEFAULT_URL[type] || (type === 'ollama' ? 'http://my-pc.tailXXXX.ts.net:11434' : 'http://my-server:8080');
+  $('ai-url').required = !AI_DEFAULT_URL[type];
+  $('ai-context').placeholder = AI_DEFAULT_URL[type] ? '' : '32768';
+  if (prefill && !aiEditing) {
+    const used = new Set((state?.ai || []).map((u) => u.name));
+    let name = type === 'custom' ? 'local' : type;
+    for (let i = 2; used.has(name); i++) name = `${type === 'custom' ? 'local' : type}-${i}`;
+    $('ai-name').value = name;
+  }
+}
+
+function resetAiForm() {
+  aiEditing = null;
+  $('ai-form').reset();
+  $('ai-name').disabled = false;
+  $('ai-cancel').hidden = true;
+  $('ai-form-title').textContent = t('ai_add');
+  $('ai-key').placeholder = '';
+  syncAiForm();
+}
+
+function editAi(u) {
+  aiEditing = u.name;
+  $('ai-type').value = u.type;
+  syncAiForm(false);
+  $('ai-name').value = u.name;
+  $('ai-name').disabled = true;
+  $('ai-url').value = AI_DEFAULT_URL[u.type] === u.url ? '' : u.url;
+  $('ai-key').value = '';
+  $('ai-key').placeholder = u.key || '';
+  $('ai-context').value = u.context || '';
+  $('ai-cancel').hidden = false;
+  $('ai-form-title').textContent = t('ai_edit', { name: u.name });
+  $('ai-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function saveAi() {
+  const body = { name: $('ai-name').value.trim(), type: $('ai-type').value, url: $('ai-url').value.trim(),
+    context: $('ai-context').value.trim() || null };
+  // An empty key field keeps the saved key when editing
+  body.key = $('ai-key').value ? $('ai-key').value.trim() : (aiEditing ? null : '');
+  try {
+    ({ ai: state.ai } = await api('/api/ai', body));
+    resetAiForm();
+    renderAi();
+    toast(t('saved'));
+    testAi(body.name);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function testAi(name) {
+  try {
+    const r = await api(`/api/ai/${encodeURIComponent(name)}/test`, {});
+    toast(r.ok ? t('ai_test_ok', { name, n: r.models }) : t('ai_test_fail', { name, error: r.error }));
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function deleteAi(name) {
+  if (!confirm(t('ai_delete_confirm', { name }))) return;
+  try {
+    ({ ai: state.ai } = await api(`/api/ai/${encodeURIComponent(name)}/delete`, {}));
+    if (aiEditing === name) resetAiForm();
+    renderAi();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
 function render() {
   if (!state) return;
   $('devdeck-link').href = state.devdeck_url;
   renderApps();
   renderNotify();
+  renderAi();
   renderDevices();
 }
 
@@ -310,8 +449,13 @@ function setup() {
     try { localStorage.setItem(LANG_KEY, lang); } catch { /* */ }
     applyI18n();
     render();
+    syncAiForm(false);
   });
   $('reload').addEventListener('click', refresh);
+  $('ai-type').addEventListener('change', () => syncAiForm());
+  $('ai-form').addEventListener('submit', (e) => { e.preventDefault(); saveAi(); });
+  $('ai-cancel').addEventListener('click', resetAiForm);
+  syncAiForm();
   $('notify-form').addEventListener('submit', (e) => { e.preventDefault(); saveNotify(); });
   $('clear-token').addEventListener('click', () => saveNotify({ ntfy_token: '' }));
   $('clear-discord').addEventListener('click', () => saveNotify({ discord_webhook: '' }));

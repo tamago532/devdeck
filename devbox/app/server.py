@@ -52,7 +52,9 @@ MAX_UPLOAD = 25 * 1024 * 1024
 SOCKET_NAME = "\0devdeck"  # abstract socket: shared with the Tailscale sidecar's network namespace only
 
 TMUX = ["tmux", "-L", "deck", "-f", str(HERE / "tmux.conf"), "-u"]
-AGENTS = ("claude", "codex", "agy")  # agy = Antigravity CLI
+AGENTS = ("claude", "codex", "agy", "opencode")  # agy = Antigravity CLI; opencode = models set in the admin page
+MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._:/@-]+$")  # provider/model, as `opencode models` prints
+opencode_models_cache = {"at": 0.0, "models": []}
 LANGS = ("ja", "en", "zh")
 HOME_TAB = "_home"  # a plain shell in ~ (for logins and settings); can't clash with a project name
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")  # same rule as newproj
@@ -162,7 +164,10 @@ async def ensure_session(name, cols, rows):
             info = state[name]
             mode = "open" if info.get("started") else "new"
             cwd = PROJECTS / name
-            command = shlex.join([NEWPROJ, "__run", info["agent"], mode, info.get("lang", "en")])
+            args = [NEWPROJ, "__run", info["agent"], mode, info.get("lang", "en")]
+            if mode == "new" and info.get("model"):
+                args.append(info["model"])
+            command = shlex.join(args)
         rc, _, err = await tmux(
             "new-session", "-d", "-s", sess, "-c", str(cwd),
             "-x", str(cols), "-y", str(rows), "-e", "COLORTERM=truecolor", command,
@@ -271,6 +276,34 @@ async def list_projects(_request):
     return web.json_response({"projects": items, "home": "stopped" if home is None else "waiting"})
 
 
+async def opencode_models():
+    """Models opencode can use now: refreshes its providers from the admin page, then asks it. Cached 30 s."""
+    cache = opencode_models_cache
+    if time.time() - cache["at"] < 30:
+        return cache["models"]
+    try:
+        setup = await asyncio.create_subprocess_exec(
+            str(BIN / "opencode-setup"), "--quiet", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+        )
+        await asyncio.wait_for(setup.wait(), 120)
+        exe = next((str(d / "opencode") for d in AGENT_PATH if (d / "opencode").is_file()), "opencode")
+        proc = await asyncio.create_subprocess_exec(
+            exe, "models", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), 60)
+    except (OSError, asyncio.TimeoutError):
+        return cache["models"]
+    models = [line.strip() for line in out.decode("utf-8", "replace").splitlines() if MODEL_RE.match(line.strip())]
+    cache.update(at=time.time(), models=models)
+    return models
+
+
+async def list_opencode_models(_request):
+    if not agent_installed("opencode"):
+        return web.json_response({"models": [], "installed": False})
+    return web.json_response({"models": await opencode_models(), "installed": True})
+
+
 async def create_project(request):
     body = await request.json()
     name, agent, lang = body.get("name", ""), body.get("agent"), body.get("lang", "en")
@@ -278,6 +311,9 @@ async def create_project(request):
         return bad(400, "bad_name")
     if agent not in AGENTS:
         return bad(400, "choose_agent")
+    model = body.get("model") if agent == "opencode" else None
+    if agent == "opencode" and (not isinstance(model, str) or model not in await opencode_models()):
+        return bad(400, "choose_model")
     if lang not in LANGS:
         lang = "en"
     if (PROJECTS / name).exists():
@@ -295,6 +331,8 @@ async def create_project(request):
             return bad(400, code, text.strip()[-300:])
         return bad(500, "create_failed", text.strip()[-300:])
     state[name] = {"agent": agent, "lang": lang, "started": False, "opened": time.time()}
+    if model:
+        state[name]["model"] = model
     save_state()
     warning = next((line[len("WARNING: "):] for line in text.splitlines() if line.startswith("WARNING: ")), None)
     return web.json_response({"name": name, "warning": warning}, status=201)
@@ -666,6 +704,7 @@ def make_app():
     app.router.add_get("/api/status", status)
     app.router.add_get("/api/projects", list_projects)
     app.router.add_post("/api/projects", create_project)
+    app.router.add_get("/api/opencode/models", list_opencode_models)
     app.router.add_post("/api/projects/{name}/agent", set_agent)
     app.router.add_post("/api/projects/{name}/stop", stop_project)
     app.router.add_get("/api/projects/{name}/delete-check", delete_check)

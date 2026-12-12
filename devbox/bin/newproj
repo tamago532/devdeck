@@ -1,11 +1,11 @@
 #!/bin/bash
 # devdeck - SPDX-License-Identifier: GPL-3.0-or-later
-# newproj <name> [--agent claude|codex|agy]
+# newproj <name> [--agent claude|codex|agy|opencode]
 #   Creates ~/projects/<name> (git init + first commit), its notes in ~/knowledge and a private GitHub
 #   repository that every commit is pushed to (needs `gh auth login`). devdeck opens the AI in its own tmux session.
 #   Prints "ERROR: <code>" / "WARNING: <code>" lines that devdeck shows translated.
 # newproj        lists the projects
-# newproj __run <agent> <new|open> <lang>   (devdeck runs this inside the project's tmux session)
+# newproj __run <agent> <new|open> <lang> [model]   (devdeck runs this inside the project's tmux session)
 set -euo pipefail
 export PATH="/opt/devdeck/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.local/share/mise/shims:$PATH"
 PROJECTS="$HOME/projects"
@@ -22,10 +22,25 @@ plan_prompt() {  # plan_prompt <lang> <name>
 # Runs inside the project's tmux session
 if [ "${1:-}" = "__run" ]; then
   set +e  # if the CLI fails to start, keep the session open so its error stays readable
-  agent=$2 mode=$3 lang=${4:-en} name=$(basename "$PWD")
+  agent=$2 mode=$3 lang=${4:-en} model=${5:-} name=$(basename "$PWD")
   [ -f ~/.config/mcp/keys.env ] && { set -a; . ~/.config/mcp/keys.env; set +a; }  # MCP API keys (mcp-keys)
   prompt=$(plan_prompt "$lang" "$name")
   case $agent in
+    opencode)
+      # Models come through the deployer's AI relay (admin page). --auto approves tool use; the prompt itself
+      # keeps it to questions and a plan until you approve.
+      if [ "$mode" = new ]; then
+        # $model = the one chosen in devdeck. Not --prompt: opencode 2.4 then ignores the model. Start the first
+        # turn with `opencode run -m` on a session id picked here (the TUI and `run` share opencode's background
+        # service, so the TUI shows it live), then open the TUI on that session; it keeps that model.
+        sid="ses_dd$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+        opencode run --auto ${model:+-m "$model"} -s "$sid" "$prompt" >/dev/null 2>&1 &
+        for _ in $(seq 30); do
+          opencode session list 2>/dev/null | cut -f1 | grep -x "$sid" >/dev/null && break
+          sleep 1
+        done
+        opencode --auto -s "$sid" "$PWD"
+      else opencode --auto -c "$PWD" || opencode --auto "$PWD"; fi ;;
     codex)
       if [ "$mode" = new ]; then codex --dangerously-bypass-approvals-and-sandbox "$prompt"
       else codex resume --last --dangerously-bypass-approvals-and-sandbox || codex --dangerously-bypass-approvals-and-sandbox; fi ;;
@@ -51,7 +66,7 @@ fi
 
 if [ $# -eq 0 ]; then
   echo "Projects in $PROJECTS:"; ls -1 "$PROJECTS" 2>/dev/null | sed 's/^/  /'
-  echo "Usage: newproj <name> [--agent claude|codex|agy]"; exit 1
+  echo "Usage: newproj <name> [--agent claude|codex|agy|opencode]"; exit 1
 fi
 
 name=$1; shift

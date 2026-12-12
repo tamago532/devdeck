@@ -97,6 +97,9 @@ const STRINGS = {
 
     err_bad_name: 'Use letters, digits, ".", "_" and "-" (up to 64, starting with a letter or digit)',
     err_choose_agent: 'Choose an AI tool',
+    err_choose_model: 'Choose a model for opencode',
+    model: 'Model', model_loading: 'Loading…',
+    model_none: 'No models yet. Add an AI connection (an API key, Ollama, a model server) in the admin page, then pick opencode again.',
     err_name_taken: 'That name is already used',
     err_create_failed: 'Could not create the project',
     err_no_project: 'No such project',
@@ -210,6 +213,9 @@ const STRINGS = {
 
     err_bad_name: '英数字と . _ - が使えます (64 文字まで、先頭は英数字)',
     err_choose_agent: 'AI を選んでください',
+    err_choose_model: 'opencode のモデルを選んでください',
+    model: 'モデル', model_loading: '読み込み中…',
+    model_none: 'まだモデルがありません。管理ページで AI の接続先 (API キー、Ollama、モデルサーバー) を追加してから、もう一度 opencode を選んでください。',
     err_name_taken: 'その名前はもう使われています',
     err_create_failed: 'プロジェクトを作れませんでした',
     err_no_project: 'そのプロジェクトはありません',
@@ -323,6 +329,9 @@ const STRINGS = {
 
     err_bad_name: '可使用字母、数字和 . _ -（最多 64 个字符，以字母或数字开头）',
     err_choose_agent: '请选择 AI',
+    err_choose_model: '请为 opencode 选择模型',
+    model: '模型', model_loading: '加载中…',
+    model_none: '还没有模型。请先在管理页面添加 AI 连接（API 密钥、Ollama、模型服务器），然后再次选择 opencode。',
     err_name_taken: '该名称已被使用',
     err_create_failed: '无法创建项目',
     err_no_project: '没有该项目',
