@@ -49,6 +49,8 @@ HOST_RE = re.compile(rf"^{re.escape(HOSTNAME)}\.[a-z0-9-]+\.ts\.net$")
 UPLOADS = DATA / "uploads"
 UPLOAD_KEEP_DAYS = 30
 MAX_UPLOAD = 25 * 1024 * 1024
+OPEN_SOCKET = HOME / ".local/share/devdeck/open.sock"  # xdg-open in devbox hands links here; see open_link
+MAX_OPEN_URL = 4096
 SOCKET_NAME = "\0devdeck"  # abstract socket: shared with the Tailscale sidecar's network namespace only
 
 TMUX = ["tmux", "-L", "deck", "-f", str(HERE / "tmux.conf"), "-u"]
@@ -69,6 +71,8 @@ MAX_URLS = 30
 AGENT_PATH = [HOME / ".local/bin", HOME / ".npm-global/bin", HOME / ".local/share/mise/shims"]
 
 session_lock = asyncio.Lock()
+viewers = {}  # project -> its open terminal WebSockets
+open_server = None
 
 
 def load_json(path, default):
@@ -657,6 +661,7 @@ async def terminal_ws(request):
         await ws.close(code=4000, message=b"session ended")
 
     pump = asyncio.create_task(pump_output())
+    viewers.setdefault(name, set()).add(ws)
     # True when tmux may be in copy mode: after mouse input, or left that way before this client attached.
     # The next key goes to the CLI, not to copy mode.
     maybe_scrolled = True
@@ -675,6 +680,7 @@ async def terminal_ws(request):
                 if body.get("type") == "resize":
                     set_winsize(master, clamp(body.get("cols"), 20, 500, cols), clamp(body.get("rows"), 5, 200, rows))
     finally:
+        viewers.get(name, set()).discard(ws)
         pump.cancel()
         try:
             proc.send_signal(signal.SIGHUP)  # detach only; the CLI keeps running in tmux
@@ -683,6 +689,51 @@ async def terminal_ws(request):
         await proc.wait()
         os.close(master)
     return ws
+
+
+async def open_link(reader, writer):
+    """One line of JSON from xdg-open: {"project": ..., "url": ...}, when you click a link in an agent's screen.
+
+    The page shows the link with a button rather than opening it: a browser blocks tabs a page opens by itself, and
+    this way no agent can open a site without you seeing where it goes. The socket is owner-only (dev).
+    """
+    reply = "error"
+    try:
+        body = json.loads(await asyncio.wait_for(reader.readline(), 5))
+        name, url = str(body.get("project") or ""), str(body.get("url") or "")
+        if len(url) <= MAX_OPEN_URL and URL_RE.fullmatch(url):
+            targets = [ws for ws in viewers.get(name, ()) if not ws.closed]
+            if not targets:  # started outside a project folder: show it in every open tab
+                targets = [ws for group in viewers.values() for ws in group if not ws.closed]
+            message = json.dumps({"type": "open", "url": url})
+            for ws in targets:
+                await ws.send_str(message)
+            reply = "ok" if targets else "no-tab"
+            print(time.strftime("%F %T"), "open", name or "-", url[:200], reply, flush=True)
+    except (asyncio.TimeoutError, ValueError, AttributeError, ConnectionError):
+        pass
+    try:
+        writer.write(reply.encode() + b"\n")
+        await writer.drain()
+        writer.close()
+    except ConnectionError:
+        pass
+
+
+async def start_open_server(_app):
+    global open_server
+    OPEN_SOCKET.parent.mkdir(parents=True, exist_ok=True)
+    OPEN_SOCKET.unlink(missing_ok=True)
+    old = os.umask(0o177)  # the socket file is 0600
+    try:
+        open_server = await asyncio.start_unix_server(open_link, path=str(OPEN_SOCKET))
+    finally:
+        os.umask(old)
+
+
+async def stop_open_server(_app):
+    if open_server:
+        open_server.close()
 
 
 async def page(_request):
@@ -698,6 +749,8 @@ def root_file(filename):
 def make_app():
     app = web.Application(middlewares=[guard], client_max_size=MAX_UPLOAD)
     app.on_response_prepare.append(security_headers)
+    app.on_startup.append(start_open_server)
+    app.on_cleanup.append(stop_open_server)
     app.router.add_get("/", page)
     app.router.add_get("/manifest.webmanifest", root_file("manifest.webmanifest"))
     app.router.add_get("/sw.js", root_file("sw.js"))

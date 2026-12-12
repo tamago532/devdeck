@@ -275,6 +275,23 @@ body.phone .project .agent { display: none; } /* the name matters more on a narr
 }
 #conn { top: calc(env(safe-area-inset-top) + 48px); color: var(--warn); }
 #toast { bottom: calc(env(safe-area-inset-bottom) + 96px); }
+#open-link {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom) + 140px);
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(480px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  transform: translateX(-50%);
+}
+#open-link[hidden] { display: none; }
+#open-url { overflow-wrap: anywhere; font-family: var(--mono, monospace); font-size: 13px; color: var(--muted); }
 
 dialog {
   width: min(480px, calc(100vw - 32px));

@@ -1,0 +1,27 @@
+#!/bin/bash
+# devbox has no browser. Agents run this when you click a link in their screen (opencode does), so hand the link to
+# devdeck, which shows it in your browser tab with a button to open it.
+url=${1:-}
+case $url in
+  http://*|https://*) ;;
+  *) echo "xdg-open: devbox can only hand http(s) links to your browser" >&2; exit 1 ;;
+esac
+project=""
+case $PWD in "$HOME/projects/"*) project=${PWD#"$HOME/projects/"}; project=${project%%/*} ;; esac
+exec python3 -I - "$project" "$url" <<'EOF'
+import json, os, socket, sys
+project, url = sys.argv[1], sys.argv[2]
+try:
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(5)
+        s.connect(os.path.expanduser("~/.local/share/devdeck/open.sock"))
+        s.sendall(json.dumps({"project": project, "url": url}).encode() + b"\n")
+        reply = s.makefile().readline().strip()
+except OSError:
+    reply = "down"
+if reply == "ok":
+    sys.exit(0)
+why = {"no-tab": "open this project in devdeck first", "down": "devdeck is not running"}.get(reply, "devdeck refused it")
+print(f"xdg-open: {why}: {url}", file=sys.stderr)
+sys.exit(1)
+EOF

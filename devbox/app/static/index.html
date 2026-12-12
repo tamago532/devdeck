@@ -85,6 +85,11 @@
   <input id="attach-input" type="file" accept="image/*" multiple hidden>
   <div id="conn" role="status" hidden></div>
   <div id="toast" role="status" hidden></div>
+  <div id="open-link" role="dialog" aria-labelledby="open-title" hidden>
+    <div id="open-title" data-i18n="open_link_title">The AI wants to open this link</div>
+    <div id="open-url"></div>
+    <div class="row"><button id="open-go" class="primary" type="button" data-i18n="open_link_go">Open</button><button id="open-close" type="button" data-i18n="close">Close</button></div>
+  </div>
 
   <dialog id="chooser">
     <form method="dialog">

@@ -35,6 +35,8 @@ const STRINGS = {
     delete_do: 'Delete',
     copy_all: 'Copy all',
     close: 'Close',
+    open_link_title: 'The AI wants to open this link',
+    open_link_go: 'Open',
     urls_label: 'URLs on the screen',
     language: 'Language',
 
@@ -151,6 +153,8 @@ const STRINGS = {
     delete_do: '削除する',
     copy_all: '全部コピー',
     close: '閉じる',
+    open_link_title: 'AI がこのリンクを開こうとしています',
+    open_link_go: '開く',
     urls_label: '画面にある URL',
     language: '言語',
 
@@ -267,6 +271,8 @@ const STRINGS = {
     delete_do: '删除',
     copy_all: '全部复制',
     close: '关闭',
+    open_link_title: 'AI 想打开这个链接',
+    open_link_go: '打开',
     urls_label: '屏幕上的 URL',
     language: '语言',
 

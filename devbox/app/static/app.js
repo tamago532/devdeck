@@ -75,8 +75,24 @@ function copyFromTerminal(data) {
   return true;
 }
 
+let lastOpened = { url: '', at: 0 };
 function openUrl(uri) {
-  if (/^https?:\/\//i.test(uri)) window.open(uri, '_blank', 'noopener,noreferrer');
+  if (!/^https?:\/\//i.test(uri)) return;
+  lastOpened = { url: uri.replace(/\/$/, ''), at: Date.now() };
+  window.open(uri, '_blank', 'noopener,noreferrer');
+}
+
+function justOpened(url) {
+  return url.replace(/\/$/, '') === lastOpened.url && Date.now() - lastOpened.at < 5000;
+}
+
+// You clicked a link in an agent's screen (xdg-open in devbox). A browser blocks tabs a page opens by itself,
+// so show the link and open it on a click.
+function offerLink(url) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return;
+  if (justOpened(url)) return; // the click already opened it as a link in the terminal
+  $('open-url').textContent = url;
+  $('open-link').hidden = false;
 }
 
 class Session {
@@ -208,8 +224,17 @@ class Session {
       this.setConn(null);
       this.sendResize(this.term.cols, this.term.rows);
     };
-    ws.onmessage = (e) => this.term.write(new Uint8Array(e.data));
+    ws.onmessage = (e) => {
+      if (typeof e.data === 'string') this.onControl(e.data);
+      else this.term.write(new Uint8Array(e.data));
+    };
     ws.onclose = (e) => this.onClose(e);
+  }
+
+  onControl(text) {
+    let message;
+    try { message = JSON.parse(text); } catch { return; }
+    if (message.type === 'open') offerLink(message.url);
   }
 
   onClose(e) {
@@ -880,6 +905,11 @@ function setupViewport() {
 }
 
 function setup() {
+  $('open-go').addEventListener('click', () => {
+    openUrl($('open-url').textContent);
+    $('open-link').hidden = true;
+  });
+  $('open-close').addEventListener('click', () => { $('open-link').hidden = true; });
   document.body.classList.toggle('phone', isPhone());
   applyI18n();
   setupViewport();
