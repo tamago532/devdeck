@@ -176,12 +176,13 @@ runs Inkling 2 Mini with llama.cpp on an L4 GPU and joins your tailnet as `colab
    secret `TS_AUTHKEY` (key icon on the left) and give the notebook access.
 3. In the admin page, add a connection of kind **Other (OpenAI-compatible)**, name `colab`, URL
    `http://colab-inkling.<your-tailnet>.ts.net:8088`, context `131072`.
-4. Each time: open the notebook in Colab, choose an **L4** runtime, run the cells up to 4.5 (the first build
-   takes 10–20 minutes), then pick `colab/inkling-2-mini` in devdeck. Run cell 7 and delete the runtime when done.
+4. Each time: open the notebook in Colab, choose an **L4** runtime, run the cells up to 4.5 and allow Drive access (the first run
+   takes 10–20 minutes and keeps the build and the model, about 18 GB, in your Drive; later runs take a few minutes), then pick `colab/inkling-2-mini` in devdeck. Run cell 7 and delete the runtime when done.
 
 Colab disconnects runtimes that sit idle or run too long (how long depends on your plan), and an L4 uses compute
-units while it is on. opencode just shows connection errors then: start the notebook again and continue the
-session.
+units while it is on. opencode just shows connection errors then: start the notebook again (a few minutes, thanks
+to the Drive copies) and continue the session. For long unattended work, use a model that doesn't disconnect
+(an API, or Ollama on your PC); `/models` in opencode switches in the middle of a session.
 
 ## Everyday use
 
